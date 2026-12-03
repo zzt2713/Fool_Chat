@@ -7,6 +7,11 @@
 #include <QPalette>
 #include "core/tcpmgr.h"
 #include "core/aimgr.h"
+#include "core/pluginmgr.h"
+#include "core/themeprovider.h"
+#include "core/luaplugin.h"
+#include <memory>
+#include <vector>
 
 namespace {
 QPalette makeAppPalette(ElaThemeType::ThemeMode mode)
@@ -48,6 +53,45 @@ int main(int argc, char *argv[])
 
     // ELA初始化
     eApp->init();
+
+    // 抓取内置配色作为基准，必须早于任何主题插件应用
+    ThemeProvider::captureDefaults();
+
+    // 扫描插件目录并应用上次选中的主题
+    auto pluginMgr = PluginMgr::GetInstance();
+    pluginMgr->scan();
+    const QString activeTheme = pluginMgr->activeThemeId();
+    if (!activeTheme.isEmpty()) {
+        const PluginManifest* theme = pluginMgr->find(activeTheme);
+        if (theme != nullptr && theme->type == PluginType::Theme && theme->enabled) {
+            QString err;
+            if (!ThemeProvider::apply(*theme, err)) {
+                LOG_WARN("启动时应用主题失败：" + err.toStdString());
+            }
+        }
+    }
+
+    // 加载脚本插件：LuaPlugin 生命周期跟随进程，注册后的工具常驻 AI 工具表
+    static std::vector<std::unique_ptr<LuaPlugin>> g_luaPlugins;
+    for (const PluginManifest& m : pluginMgr->plugins()) {
+        if (m.type != PluginType::LuaTool || !m.enabled) {
+            continue;
+        }
+        auto plugin = std::make_unique<LuaPlugin>(m);
+        QString err;
+        if (!plugin->load(err)) {
+            LOG_WARN("Lua 插件加载失败：" + err.toStdString());
+            continue;
+        }
+        AiTool tool;
+        tool.name = plugin->toolName();
+        tool.description = plugin->toolDescription();
+        tool.parameters = plugin->toolParameters();
+        LuaPlugin* raw = plugin.get();
+        tool.handler = [raw](const QJsonObject& args) { return raw->invoke(args); };
+        AiMgr::GetInstance()->registerTool(tool);
+        g_luaPlugins.push_back(std::move(plugin));
+    }
 
     // 加载QSS样式
     QFile qss(":/style/stylesheet.qss");

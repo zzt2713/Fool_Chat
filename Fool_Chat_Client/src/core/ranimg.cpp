@@ -120,6 +120,52 @@ void ranImg::getImgOrNullAsync(const QString& type,
     });
 }
 
+void ranImg::getByUrlAsync(const QString& url,
+                           const std::function<void(QPixmap)>& cb,
+                           int retriesLeft)
+{
+    if (url.trimmed().isEmpty()) {
+        cb(QPixmap());
+        return;
+    }
+    QNetworkRequest request;
+    FillImageRequest(request, QUrl(url.trimmed()));
+    request.setTransferTimeout(8000);
+
+    QNetworkReply* reply = _manager.get(request);
+    QObject::connect(reply, &QNetworkReply::finished, reply,
+                     [this, reply, cb, retriesLeft, url]() {
+        const bool ok = (reply->error() == QNetworkReply::NoError);
+        const QString errStr = reply->errorString();
+        const QByteArray data = ok ? reply->readAll() : QByteArray();
+        // 部分图床会返回 HTML 页面而非图片，提前拦截并打印类型便于排查
+        const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
+        reply->deleteLater();
+
+        if (ok && !contentType.isEmpty() && !contentType.startsWith(QLatin1String("image/"))) {
+            qWarning() << "URL returned non-image content, type=" << contentType << "url=" << url;
+            cb(QPixmap());
+            return;
+        }
+
+        if (!ok) {
+            qWarning() << "URL image fetch failed, retry left " << retriesLeft - 1 << ":" << errStr;
+            if (retriesLeft > 0) {
+                getByUrlAsync(url, cb, retriesLeft - 1);
+                return;
+            }
+            cb(QPixmap());
+            return;
+        }
+
+        QPixmap pixmap;
+        if (!pixmap.loadFromData(data)) {
+            pixmap = QPixmap();
+        }
+        cb(pixmap);
+    });
+}
+
 QPixmap ranImg::getImg(QString type)
 {
     QByteArray imageData = fetchImageData(type);

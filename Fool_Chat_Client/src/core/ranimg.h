@@ -50,6 +50,11 @@ public:
                            const std::function<void(QPixmap)>& cb,
                            int retriesLeft = 1);
 
+    // 按完整 URL 异步拉图，供图源插件与自定义链接使用
+    void getByUrlAsync(const QString& url,
+                       const std::function<void(QPixmap)>& cb,
+                       int retriesLeft = 1);
+
     // 返回QImage的方法
     QImage getImage(QString type = "pc");
     QImage getImage(int width, int height);

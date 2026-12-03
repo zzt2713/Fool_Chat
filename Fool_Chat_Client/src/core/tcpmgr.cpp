@@ -532,6 +532,7 @@ void TcpMgr::slot_tcp_connect(ServerInfo si)
     _kicked = false; // 重新登录恢复自动重连
     _host = si.Host;
     _port = static_cast<uint16_t>(si.Port.toUInt());
+    LOG_ERROR("connect chat server: host=" + si.Host.toStdString() + " port=" + si.Port.toStdString());
     _socket.connectToHost(si.Host,_port);
 
 }

@@ -26,7 +26,28 @@ const char* kDegradeHint =
     "回复正文里不要出现 JSON。";
 } // namespace
 
-AiMgr::AiMgr() = default;
+AiMgr::AiMgr()
+{
+    registerBuiltinTools();
+}
+
+void AiMgr::registerTool(const AiTool& tool)
+{
+    if (tool.name.isEmpty() || !tool.handler) {
+        return;
+    }
+    _tools.insert(tool.name, tool);
+}
+
+void AiMgr::unregisterTool(const QString& name)
+{
+    _tools.remove(name);
+}
+
+QStringList AiMgr::toolNames() const
+{
+    return _tools.keys();
+}
 
 void AiMgr::Init(const QString& baseUrl, const QString& model, const QString& apiKey)
 {
@@ -45,9 +66,11 @@ QString AiMgr::systemPrompt() const
         "1. 简洁友好的中文，先给结论再展开；"
         "2. 超过三点用无序列表，步骤用有序列表；"
         "3. 关键词用 **加粗**，代码用带语言标记的 ```代码块，不要用标题和表格；"
-        "4. 操作软件（主题、页面、窗口、字体、备注、缓存）或查询/修改应用数据"
-        "（通讯录好友在线状态、通知公告、消息通知开关、发布动态）时优先调用提供的工具，"
-        "不要编造工具执行结果；"
+        "4. 用户提出任何需要操作软件或查询数据的请求时优先调用提供的工具，"
+        "包括但不限于：主题切换、打开页面、窗口操作、字体调整、好友备注、清理缓存、"
+        "查询通讯录与通知、发布动态、查询当前时间日期；"
+        "不要编造工具执行结果，也不要说「无法读取时钟」之类的推脱，"
+        "因为可能已注册了对应工具，务必先尝试调用；"
         "5. 只如实汇报工具真实返回的结果，禁止虚构未提供的功能或效果"
         "（例如磨砂、毛玻璃、dark_frosted 等不存在的主题）；主题只有 dark 和 light 两种；"
         "回复正文里永远不要输出 JSON 或协议格式内容。");
@@ -55,21 +78,32 @@ QString AiMgr::systemPrompt() const
 
 QJsonArray AiMgr::buildTools() const
 {
-    auto fn = [](const char* name, const char* desc, const QJsonObject& props, const QJsonArray& required) {
+    // 从注册表生成 tools 数组，内置工具与插件工具走同一路径
+    QJsonArray tools;
+    for (auto it = _tools.cbegin(); it != _tools.cend(); ++it) {
+        const AiTool& t = it.value();
         QJsonObject function;
-        function["name"] = QString::fromUtf8(name);
-        function["description"] = QString::fromUtf8(desc);
-        QJsonObject schema;
-        schema["type"] = "object";
-        schema["properties"] = props;
-        if (!required.isEmpty()) {
-            schema["required"] = required;
-        }
-        function["parameters"] = schema;
+        function["name"] = t.name;
+        function["description"] = t.description;
+        function["parameters"] = t.parameters;
         QJsonObject tool;
         tool["type"] = "function";
         tool["function"] = function;
-        return tool;
+        tools.append(tool);
+    }
+    return tools;
+}
+
+void AiMgr::registerBuiltinTools()
+{
+    auto schema = [](const QJsonObject& props, const QJsonArray& required) {
+        QJsonObject s;
+        s["type"] = "object";
+        s["properties"] = props;
+        if (!required.isEmpty()) {
+            s["required"] = required;
+        }
+        return s;
     };
 
     QJsonObject modeProp;
@@ -100,19 +134,133 @@ QJsonArray AiMgr::buildTools() const
     QJsonObject contentProp;
     contentProp["type"] = "string";
 
-    QJsonArray tools;
-    tools.append(fn("switch_theme", "切换软件主题（暗黑/亮色）", {{"mode", modeProp}}, {"mode"}));
-    tools.append(fn("open_page", "打开软件内的指定页面", {{"page", pageProp}}, {"page"}));
-    tools.append(fn("window_minimize", "最小化主窗口", {}, {}));
-    tools.append(fn("window_center", "把主窗口移到屏幕中央", {}, {}));
-    tools.append(fn("set_font_size", "设置全局字体大小", {{"size", sizeProp}}, {"size"}));
-    tools.append(fn("edit_remark", "修改好友备注（仅自己可见）", {{"friend", friendProp}, {"remark", remarkProp}}, {"friend", "remark"}));
-    tools.append(fn("clear_cache", "清理缓存（壁纸或音乐库）", {{"type", cacheProp}}, {"type"}));
-    tools.append(fn("set_notify", "查询或开关桌面消息通知（不带 on 参数为查询当前状态）", {{"on", onProp}}, {}));
-    tools.append(fn("query_contacts", "查询通讯录好友及在线状态", {}, {}));
-    tools.append(fn("query_notices", "查询通知公告列表", {}, {}));
-    tools.append(fn("publish_dynamic", "发布一条文字动态到动态页", {{"content", contentProp}}, {"content"}));
-    return tools;
+    registerTool({"switch_theme", "切换软件主题（暗黑/亮色）",
+                  schema({{"mode", modeProp}}, {"mode"}),
+                  [](const QJsonObject& args) -> QString {
+                      const QString mode = args.value(QLatin1String("mode")).toString();
+                      if (mode != QLatin1String("dark") && mode != QLatin1String("light")) {
+                          return QStringLiteral("{\"status\":\"error\",\"reason\":\"mode must be dark or light\"}");
+                      }
+                      eTheme->setThemeMode(mode == QLatin1String("dark") ? ElaThemeType::Dark : ElaThemeType::Light);
+                      return QStringLiteral("{\"status\":\"ok\"}");
+                  }});
+
+    // open_page / window_minimize / window_center 共用窗口信号通道
+    auto windowOp = [this](const QString& op) {
+        return [this, op](const QJsonObject& args) -> QString {
+            emit sig_window_op(op, args.value(QLatin1String("page")).toString());
+            return QStringLiteral("{\"status\":\"ok\"}");
+        };
+    };
+    registerTool({"open_page", "打开软件内的指定页面",
+                  schema({{"page", pageProp}}, {"page"}),
+                  windowOp(QStringLiteral("open_page"))});
+    registerTool({"window_minimize", "最小化主窗口", schema({}, {}),
+                  windowOp(QStringLiteral("window_minimize"))});
+    registerTool({"window_center", "把主窗口移到屏幕中央", schema({}, {}),
+                  windowOp(QStringLiteral("window_center"))});
+
+    registerTool({"set_font_size", "设置全局字体大小",
+                  schema({{"size", sizeProp}}, {"size"}),
+                  [this](const QJsonObject& args) -> QString {
+                      const QString size = args.value(QLatin1String("size")).toString();
+                      if (size != QLatin1String("small") && size != QLatin1String("standard")
+                          && size != QLatin1String("large")) {
+                          return QStringLiteral("{\"status\":\"error\",\"reason\":\"size must be small|standard|large\"}");
+                      }
+                      emit sig_window_op(QStringLiteral("set_font_size"), size);
+                      return QStringLiteral("{\"status\":\"ok\"}");
+                  }});
+
+    registerTool({"edit_remark", "修改好友备注（仅自己可见）",
+                  schema({{"friend", friendProp}, {"remark", remarkProp}}, {"friend", "remark"}),
+                  [this](const QJsonObject& args) -> QString {
+                      emit sig_window_op(QStringLiteral("edit_remark"),
+                                         args.value(QLatin1String("friend")).toString() + "|"
+                                             + args.value(QLatin1String("remark")).toString());
+                      return QStringLiteral("{\"status\":\"ok\"}");
+                  }});
+
+    registerTool({"clear_cache", "清理缓存（壁纸或音乐库）",
+                  schema({{"type", cacheProp}}, {"type"}),
+                  [this](const QJsonObject& args) -> QString {
+                      const QString type = args.value(QLatin1String("type")).toString();
+                      if (type != QLatin1String("wallpaper") && type != QLatin1String("music")) {
+                          return QStringLiteral("{\"status\":\"error\",\"reason\":\"type must be wallpaper|music\"}");
+                      }
+                      emit sig_window_op(QStringLiteral("clear_cache"), type);
+                      return QStringLiteral("{\"status\":\"ok\"}");
+                  }});
+
+    registerTool({"set_notify", "查询或开关桌面消息通知（不带 on 参数为查询当前状态）",
+                  schema({{"on", onProp}}, {}),
+                  [](const QJsonObject& args) -> QString {
+                      QSettings settings(QCoreApplication::applicationDirPath() + "/ui_settings.ini",
+                                         QSettings::IniFormat);
+                      const bool on = args.contains(QLatin1String("on"))
+                                          ? args.value(QLatin1String("on")).toBool()
+                                          : settings.value("notifyOn", true).toBool();
+                      if (args.contains(QLatin1String("on"))) {
+                          settings.setValue("notifyOn", on);
+                          settings.sync();
+                      }
+                      return QStringLiteral("{\"status\":\"ok\",\"data\":{\"notifyOn\":%1}}")
+                          .arg(on ? "true" : "false");
+                  }});
+
+    registerTool({"query_contacts", "查询通讯录好友及在线状态", schema({}, {}),
+                  [](const QJsonObject&) -> QString {
+                      QJsonArray friends;
+                      int online = 0;
+                      for (const auto& f : UserMgr::GetInstance()->GetAllFriends()) {
+                          if (f == nullptr) {
+                              continue;
+                          }
+                          QJsonObject item;
+                          item["name"] = f->DisplayName();
+                          item["online"] = (f->_status == 1);
+                          friends.append(item);
+                          if (f->_status == 1) {
+                              ++online;
+                          }
+                      }
+                      QJsonObject data;
+                      data["total"] = static_cast<int>(friends.size());
+                      data["online"] = online;
+                      data["friends"] = friends;
+                      return QString::fromUtf8(
+                          QJsonDocument(QJsonObject{{"status", "ok"}, {"data", data}})
+                              .toJson(QJsonDocument::Compact));
+                  }});
+
+    registerTool({"query_notices", "查询通知公告列表", schema({}, {}),
+                  [](const QJsonObject&) -> QString {
+                      const QJsonArray notices = UserMgr::GetInstance()->GetNoticeCache();
+                      QJsonObject data;
+                      data["notices"] = notices;
+                      if (notices.isEmpty()) {
+                          data["note"] = QStringLiteral("通知列表为空或尚未加载");
+                      }
+                      return QString::fromUtf8(
+                          QJsonDocument(QJsonObject{{"status", "ok"}, {"data", data}})
+                              .toJson(QJsonDocument::Compact));
+                  }});
+
+    registerTool({"publish_dynamic", "发布一条文字动态到动态页",
+                  schema({{"content", contentProp}}, {"content"}),
+                  [](const QJsonObject& args) -> QString {
+                      const QString content = args.value(QLatin1String("content")).toString().trimmed();
+                      if (content.isEmpty()) {
+                          return QStringLiteral("{\"status\":\"error\",\"reason\":\"content is empty\"}");
+                      }
+                      QJsonObject obj;
+                      obj["uid"] = UserMgr::GetInstance()->GetUid();
+                      obj["content"] = content;
+                      emit TcpMgr::GetInstance()->sig_send_data(
+                          ReqId::ID_PUBLISH_DYNAMIC_REQ,
+                          QJsonDocument(obj).toJson(QJsonDocument::Compact));
+                      return QStringLiteral("{\"status\":\"ok\",\"note\":\"动态已提交发布\"}");
+                  }});
 }
 
 QJsonArray AiMgr::serializeMessages() const
@@ -187,7 +335,11 @@ bool AiMgr::looksLikeCommand(const QString& text)
         QStringLiteral("在线"), QStringLiteral("发布"), QStringLiteral("开关"),
         QStringLiteral("备注"), QStringLiteral("字体"), QStringLiteral("字号"),
         QStringLiteral("缓存"), QStringLiteral("清理"), QStringLiteral("好友"),
-        QStringLiteral("dark"), QStringLiteral("light"), QStringLiteral("theme")
+        QStringLiteral("时间"), QStringLiteral("几点"), QStringLiteral("日期"),
+        QStringLiteral("几号"), QStringLiteral("星期"), QStringLiteral("今天"),
+        QStringLiteral("现在"), QStringLiteral("当前"),
+        QStringLiteral("dark"), QStringLiteral("light"), QStringLiteral("theme"),
+        QStringLiteral("time"), QStringLiteral("date")
     };
     const QString lower = text.toLower();
     for (const QString& key : keys) {
@@ -204,7 +356,9 @@ void AiMgr::postCompletion(bool withTools)
     body["model"] = _model;
     body["messages"] = serializeMessages();
     if (withTools) {
-        body["tools"] = buildTools();
+        const QJsonArray tools = buildTools();
+        LOG_INFO("AI 请求携带工具数：" + std::to_string(tools.size()));
+        body["tools"] = tools;
         body["tool_choice"] = "auto";
     }
     // 闲聊流式；工具调用与降级 JSON 协议保持非流式（整包解析）
@@ -403,105 +557,11 @@ QString AiMgr::executeToolCall(const QJsonObject& toolCall)
     const QJsonObject args = QJsonDocument::fromJson(
         function.value(QLatin1String("arguments")).toString().toUtf8()).object();
 
-    if (name == QLatin1String("switch_theme")) {
-        const QString mode = args.value(QLatin1String("mode")).toString();
-        if (mode != QLatin1String("dark") && mode != QLatin1String("light")) {
-            return QStringLiteral("{\"status\":\"error\",\"reason\":\"mode must be dark or light\"}");
-        }
-        eTheme->setThemeMode(mode == QLatin1String("dark") ? ElaThemeType::Dark : ElaThemeType::Light);
-        return QStringLiteral("{\"status\":\"ok\"}");
+    auto it = _tools.constFind(name);
+    if (it == _tools.cend() || !it.value().handler) {
+        return QStringLiteral("{\"status\":\"error\",\"reason\":\"unknown tool\"}");
     }
-    if (name == QLatin1String("open_page") ||
-        name == QLatin1String("window_minimize") ||
-        name == QLatin1String("window_center")) {
-        // 消费方（C_Window）以 DirectConnection 同线程执行，返回即视为成功
-        emit sig_window_op(name, args.value(QLatin1String("page")).toString());
-        return QStringLiteral("{\"status\":\"ok\"}");
-    }
-    if (name == QLatin1String("set_font_size")) {
-        const QString size = args.value(QLatin1String("size")).toString();
-        if (size != QLatin1String("small") && size != QLatin1String("standard") && size != QLatin1String("large")) {
-            return QStringLiteral("{\"status\":\"error\",\"reason\":\"size must be small|standard|large\"}");
-        }
-        emit sig_window_op("set_font_size", size);
-        return QStringLiteral("{\"status\":\"ok\"}");
-    }
-    if (name == QLatin1String("edit_remark")) {
-        // 参数拼成 "好友名|备注" 交给窗口层解析执行
-        emit sig_window_op("edit_remark",
-                           args.value(QLatin1String("friend")).toString() + "|" +
-                               args.value(QLatin1String("remark")).toString());
-        return QStringLiteral("{\"status\":\"ok\"}");
-    }
-    if (name == QLatin1String("clear_cache")) {
-        const QString type = args.value(QLatin1String("type")).toString();
-        if (type != QLatin1String("wallpaper") && type != QLatin1String("music")) {
-            return QStringLiteral("{\"status\":\"error\",\"reason\":\"type must be wallpaper|music\"}");
-        }
-        emit sig_window_op("clear_cache", type);
-        return QStringLiteral("{\"status\":\"ok\"}");
-    }
-    if (name == QLatin1String("set_notify")) {
-        // 通知开关持久化在 ui_settings.ini，通知弹窗每次触发时实时读取 → 保存即生效
-        QSettings settings(QCoreApplication::applicationDirPath() + "/ui_settings.ini",
-                           QSettings::IniFormat);
-        const bool on = args.contains(QLatin1String("on"))
-                            ? args.value(QLatin1String("on")).toBool()
-                            : settings.value("notifyOn", true).toBool();
-        if (args.contains(QLatin1String("on"))) {
-            settings.setValue("notifyOn", on);
-            settings.sync();
-        }
-        return QStringLiteral("{\"status\":\"ok\",\"data\":{\"notifyOn\":%1}}")
-            .arg(on ? "true" : "false");
-    }
-    if (name == QLatin1String("query_contacts")) {
-        QJsonArray friends;
-        int online = 0;
-        for (const auto& f : UserMgr::GetInstance()->GetAllFriends()) {
-            if (f == nullptr) {
-                continue;
-            }
-            QJsonObject item;
-            item["name"] = f->DisplayName();
-            item["online"] = (f->_status == 1);
-            friends.append(item);
-            if (f->_status == 1) {
-                ++online;
-            }
-        }
-        QJsonObject data;
-        data["total"] = static_cast<int>(friends.size());
-        data["online"] = online;
-        data["friends"] = friends;
-        return QString::fromUtf8(
-            QJsonDocument(QJsonObject{{"status", "ok"}, {"data", data}})
-                .toJson(QJsonDocument::Compact));
-    }
-    if (name == QLatin1String("query_notices")) {
-        const QJsonArray notices = UserMgr::GetInstance()->GetNoticeCache();
-        QJsonObject data;
-        data["notices"] = notices;
-        if (notices.isEmpty()) {
-            data["note"] = QStringLiteral("通知列表为空或尚未加载");
-        }
-        return QString::fromUtf8(
-            QJsonDocument(QJsonObject{{"status", "ok"}, {"data", data}})
-                .toJson(QJsonDocument::Compact));
-    }
-    if (name == QLatin1String("publish_dynamic")) {
-        const QString content = args.value(QLatin1String("content")).toString().trimmed();
-        if (content.isEmpty()) {
-            return QStringLiteral("{\"status\":\"error\",\"reason\":\"content is empty\"}");
-        }
-        QJsonObject obj;
-        obj["uid"] = UserMgr::GetInstance()->GetUid();
-        obj["content"] = content;
-        emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_PUBLISH_DYNAMIC_REQ,
-                                                  QJsonDocument(obj).toJson(QJsonDocument::Compact));
-        return QStringLiteral("{\"status\":\"ok\",\"note\":\"动态已提交发布\"}");
-    }
-    return QStringLiteral("{\"status\":\"error\",\"reason\":\"unknown tool\"}");
+    return it.value().handler(args);
 }
 
 QJsonObject AiMgr::extractToolJson(const QString& text) const

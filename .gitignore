@@ -1,0 +1,3 @@
+# protoc 生成文件（由 start.bat / protoc 从 message.proto 生成）
+*.pb.cc
+*.pb.h

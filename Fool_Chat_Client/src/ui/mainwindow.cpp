@@ -177,7 +177,8 @@ void MainWindow::SlotSwitchChat()
     });
 
     // 设置聊天窗口属性
-    _chat_dlg->setWindowFlags(Qt::Window);
+    // 只设窗口类型，不覆盖 ElaWindow 构造时设置的无边框标志，否则会多出一条系统标题栏
+    _chat_dlg->setWindowFlag(Qt::Window, true);
     _chat_dlg->setWindowTitle("Fool Chat");
     _chat_dlg->show();
 

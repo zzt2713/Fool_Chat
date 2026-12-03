@@ -13,14 +13,15 @@
 #include "Chat_Comp/chattext.h"
 #include "Chat_Comp/callui.h"
 #include "ElaStatusBar.h"
-#include "About_Page/c_about.h"
-#include "Admin_Page/adminwid.h"
+#include "About_Page/about_page.h"
+// 后台管理页（WebEngine 内嵌）在 Linux 构建中移除
 #include "../src/core/global.h"
 #include "../src/widgets/msgtip.h"
 #include "../src/widgets/notifypopup.h"
 #include "../src/core/usermgr.h"
 #include "../src/core/tcpmgr.h"
 #include "../src/core/aimgr.h"
+#include "../src/core/pluginmgr.h"
 #include <QApplication>
 #include <QGuiApplication>
 #include <QScreen>
@@ -198,14 +199,19 @@ void C_Window::initToolBar()
 
 void C_Window::initTray()
 {
+    // 无托盘支持的环境（如未装扩展的 GNOME）跳过，否则 show() 可能阻塞主线程
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
     _trayIcon = new QSystemTrayIcon(QIcon(":/icons/image.png"), this);
     _trayIcon->setToolTip("FoolChat");
 
-    QMenu* trayMenu = new QMenu(this);
-    QAction* showAct = trayMenu->addAction(QStringLiteral("显示主窗口"));
+    // 与主界面其他菜单保持一致，用 ElaMenu 而非原生 QMenu
+    ElaMenu* trayMenu = new ElaMenu(this);
+    QAction* showAct = trayMenu->addElaIconAction(ElaIconType::WindowRestore, "显示主窗口");
     trayMenu->addSeparator();
-    QAction* logoutAct = trayMenu->addAction(QStringLiteral("退出登录"));
-    QAction* quitAct = trayMenu->addAction(QStringLiteral("退出"));
+    QAction* logoutAct = trayMenu->addElaIconAction(ElaIconType::RightFromBracket, "退出登录");
+    QAction* quitAct = trayMenu->addElaIconAction(ElaIconType::PowerOff, "退出");
 
     auto showWindow = [this]() {
         showNormal();
@@ -310,7 +316,7 @@ void C_Window::initClose()
 
     closeConfirmDialog->setCentralWidget(customWidget);
 
-    connect(closeConfirmDialog, &ElaContentDialog::rightButtonClicked, this, &C_Window::closeWindow);
+    connect(closeConfirmDialog, &ElaContentDialog::rightButtonClicked, this, &QWidget::close);
     connect(closeConfirmDialog, &ElaContentDialog::middleButtonClicked, this, [=]() {
         closeConfirmDialog->close();
         showMinimized();
@@ -335,7 +341,7 @@ void C_Window::initGropAnnouncement()
 
 void C_Window::initNav()
 {
-    QString chatKey,starKey,aboutKey,adminKey;
+    QString chatKey,starKey,aboutKey;
     _contactDialog = new ContactDialog(this);
     _chatDialog = new ChatDialog(this);
     _noticePage = new NoticePage(this);
@@ -357,9 +363,47 @@ void C_Window::initNav()
     addPageNode("通知", _noticePage, chatKey, ElaIconType::Bell);
 
     addExpanderNode("社交动态", starKey, ElaIconType::CalendarStar);
-    addPageNode("代码编辑器(娱乐)", editorHolder, starKey,ElaIconType::Code);
-    addPageNode("音乐盒", musicHolder, starKey, ElaIconType::Music);
+    // 这两页由 page 插件控制：插件禁用则导航项不注册
+    auto pagePluginEnabled = [](const QString& id) {
+        const PluginManifest* m = PluginMgr::GetInstance()->find(id);
+        return m != nullptr && m->enabled;
+    };
+    if (pagePluginEnabled(QStringLiteral("com.foolchat.page.editor"))) {
+        addPageNode("代码编辑器(娱乐)", editorHolder, starKey, ElaIconType::Code);
+        _editorHolder = editorHolder;
+        _editorNodeKey = editorHolder->property("ElaPageKey").toString();
+    }
+    if (pagePluginEnabled(QStringLiteral("com.foolchat.page.music"))) {
+        addPageNode("音乐盒", musicHolder, starKey, ElaIconType::Music);
+        _musicHolder = musicHolder;
+        _musicNodeKey = musicHolder->property("ElaPageKey").toString();
+    }
     addPageNode("心情树洞", _dynamicPage, starKey, ElaIconType::Star);
+
+    // 页面插件启用状态变化时即时增删导航项
+    connect(PluginMgr::GetInstance().get(), &PluginMgr::sigPluginEnabledChanged,
+            this, [this, starKey, editorHolder, musicHolder](const QString& id) {
+        const bool enabled = PluginMgr::GetInstance()->find(id)->enabled;
+        if (id == QLatin1String("com.foolchat.page.editor")) {
+            if (enabled && _editorNodeKey.isEmpty()) {
+                addPageNode("代码编辑器(娱乐)", editorHolder, starKey, ElaIconType::Code);
+                _editorNodeKey = editorHolder->property("ElaPageKey").toString();
+                _editorHolder = editorHolder;
+            } else if (!enabled && !_editorNodeKey.isEmpty()) {
+                removeNavigationNode(_editorNodeKey);
+                _editorNodeKey.clear();
+            }
+        } else if (id == QLatin1String("com.foolchat.page.music")) {
+            if (enabled && _musicNodeKey.isEmpty()) {
+                addPageNode("音乐盒", musicHolder, starKey, ElaIconType::Music);
+                _musicNodeKey = musicHolder->property("ElaPageKey").toString();
+                _musicHolder = musicHolder;
+            } else if (!enabled && !_musicNodeKey.isEmpty()) {
+                removeNavigationNode(_musicNodeKey);
+                _musicNodeKey.clear();
+            }
+        }
+    });
 
     // 首次导航到冷门页时构建真实页面
     connect(this, &ElaWindow::navigationNodeClicked, this,
@@ -377,22 +421,13 @@ void C_Window::initNav()
             lay->addWidget(_editorPage);
         }
     });
-    addFooterNode("关于", nullptr,aboutKey, 0, ElaIconType::User);
-    // 挂父对象：C_Window 每次登录/登出重建，无父会随每次循环泄漏一个对话框
-    _aboutPage = new C_About(this);
+    QString aboutPageKey;
+    _aboutPage = new AboutPage(this);
+    addFooterNode("关于", _aboutPage, aboutPageKey, 0, ElaIconType::CircleInfo);
 
-    _aboutPage->hide();
-    connect(this, &ElaWindow::navigationNodeClicked, this, [=](ElaNavigationType::NavigationNodeType nodeType, QString nodeKey) {
-        if (aboutKey == nodeKey)
-        {
-            _aboutPage->moveToCenter();
-            _aboutPage->show();
-        }
-    });
-
-    // root账号后台管理
-    AdminWid* adminPage = new AdminWid(this);
-    addFooterNode("后台管理(网页测试)",adminPage,adminKey, 0, ElaIconType::Family);
+    QString pluginKey;
+    _pluginPage = new PluginPage(this);
+    addFooterNode("插件中心", _pluginPage, pluginKey, 0, ElaIconType::PuzzlePiece);
 
     QString settingKey;
     _settingPage = new F_Setting(this);
@@ -463,7 +498,7 @@ void C_Window::initNav()
     _aiPageMap.insert("editor", editorHolder->property("ElaPageKey").toString());
     _aiPageMap.insert("setting", settingKey);
     _aiPageMap.insert("settings", settingKey);
-    _aiPageMap.insert("admin", adminKey);
+    _aiPageMap.insert("about", _aboutPage->property("ElaPageKey").toString());
 }
 
 void C_Window::Slot_Set_Msg_Num(QWidget *p, int n)
@@ -508,13 +543,6 @@ void C_Window::slot_switch_to_chat_page()
 void C_Window::slot_window_op(const QString& op, const QString& arg)
 {
     if (op == QLatin1String("open_page")) {
-        if (arg == QLatin1String("about")) {
-            if (_aboutPage) {
-                _aboutPage->moveToCenter();
-                _aboutPage->show();
-            }
-            return;
-        }
         const QString pageKey = _aiPageMap.value(arg);
         if (!pageKey.isEmpty()) {
             navigation(pageKey);
@@ -522,8 +550,9 @@ void C_Window::slot_window_op(const QString& op, const QString& arg)
         return;
     }
     if (op == QLatin1String("set_font_size")) {
+        // 与设置页保持同一套像素制，Ela 默认 13px
         QFont font = qApp->font();
-        font.setPointSize(arg == QLatin1String("small") ? 8 : (arg == QLatin1String("large") ? 12 : 9));
+        font.setPixelSize(arg == QLatin1String("small") ? 11 : (arg == QLatin1String("large") ? 16 : 13));
         qApp->setFont(font);
         ADDMSG(ElaMessageBarType::Top, "字体大小已调整", this, 1, 2000);
         return;

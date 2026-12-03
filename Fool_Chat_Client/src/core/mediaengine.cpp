@@ -635,6 +635,9 @@ void MediaEngine::start(bool asCaller, int peerUid, const QString& callId,
     im.running = true;
     const bool voiceOnly = (callType == CallType::VOICE);
     im.voiceOnly = voiceOnly;
+    LOG_ERROR("media start: callType=" + callType.toStdString() +
+              " voiceOnly=" + (voiceOnly ? "1" : "0") +
+              " asCaller=" + (asCaller ? "1" : "0"));
 
     // ——— PeerConnection ———
     rtc::Configuration cfg;
@@ -771,11 +774,13 @@ void MediaEngine::setupCamera()
     // 成员方法声明在 Impl 内不方便访问 engine，这里直接操作 _impl
     Impl& im = *_impl;
     const auto cams = QMediaDevices::videoInputs();
+    LOG_ERROR("setupCamera: found " + std::to_string(cams.size()) + " camera(s)");
     if (cams.isEmpty()) {
         LOG_ERROR("no camera found, video send disabled");
         return;
     }
     const auto device = cams.first();
+    LOG_ERROR("using camera: " + device.description().toStdString());
     im.camera = new QCamera(device);
     im.cameraFormatRetried = false;
     // 常见两种失败：自定义格式驱动不支持（回退默认格式重试一次）、

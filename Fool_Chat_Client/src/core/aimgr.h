@@ -2,12 +2,14 @@
 #define AIMGR_H
 
 #include "F_singleton.h"
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QVector>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <functional>
 
 // AI 对话消息（role: system / user / assistant / tool）
 struct AiMessage {
@@ -15,6 +17,21 @@ struct AiMessage {
     QString content;    // 文本内容（tool 时为工具执行结果 JSON 串）
     QString toolCallId; // role=tool 时对应 tool_calls[].id
     QJsonArray toolCalls; // role=assistant 且发起工具调用时，原样保存响应中的 tool_calls
+};
+
+/**
+ * 一个可被 AI 调用的工具定义
+ * 内置工具与插件工具共用此结构，插件通过 registerTool 动态注册
+ */
+struct AiTool {
+    /** 工具名，AI 在 tool_calls 里用它标识 */
+    QString name;
+    /** 给模型看的自然语言描述，决定模型何时选择该工具 */
+    QString description;
+    /** JSON Schema 形式的参数定义，含 type/properties/required */
+    QJsonObject parameters;
+    /** 实际执行体，入参为 tool_calls 的 arguments，返回结果 JSON 字符串 */
+    std::function<QString(const QJsonObject&)> handler;
 };
 
 /**
@@ -35,6 +52,16 @@ public:
     void SendChat(const QVector<AiMessage>& history, const QString& userText);
     bool IsBusy() const { return _busy; }
 
+    /**
+     * 注册一个 AI 工具，插件在启动时调用
+     * 同名工具会被覆盖，便于插件热替换实现
+     */
+    void registerTool(const AiTool& tool);
+    /** 注销工具，插件卸载或禁用时调用 */
+    void unregisterTool(const QString& name);
+    /** 当前已注册的工具名列表，供插件中心展示 */
+    QStringList toolNames() const;
+
 signals:
     void sig_ai_chunk(const QString& delta);  // 流式增量片段（闲聊路径）
     void sig_ai_reply(const QString& text);   // 最终自然语言回复（工具调用完成后）
@@ -48,6 +75,8 @@ private:
     QJsonArray serializeMessages() const;
     QJsonArray buildTools() const;
     QString systemPrompt() const;
+    /** 注册 11 个内置工具，构造时调用一次 */
+    void registerBuiltinTools();
 
     void postCompletion(bool withTools);
     void onResponse(QNetworkReply* reply, bool withTools);
@@ -67,6 +96,9 @@ private:
     QString _baseUrl;
     QString _model;
     QString _apiKey;
+
+    /** 已注册的工具表，键为工具名 */
+    QMap<QString, AiTool> _tools;
 
     QVector<AiMessage> _messages; // 本轮请求累计（system+history+user+工具往返）
     bool _busy = false;           // 单发锁

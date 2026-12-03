@@ -21,9 +21,10 @@
 #include "Dynamic_Page/dynamic_page.h"
 #include "Contact_Page/contactdialog.h"
 #include "Editor_Page/editor_page.h"
+#include "Plugin_Page/plugin_page.h"
 #include "Chat_Comp/userdata.h"
 
-class C_About;
+class AboutPage;
 class NotifyPopup;
 
 class C_Window:public ElaWindow
@@ -58,7 +59,13 @@ private:
     QMap<QString, QString> _pageTitleMap;
     ContactDialog* _contactDialog{nullptr};
     EditorPage * _editorPage{nullptr};
-    C_About* _aboutPage{nullptr};
+    PluginPage * _pluginPage{nullptr};
+    // 页面插件对应的导航项，用于插件启停时动态增删
+    QWidget* _editorHolder{nullptr};
+    QString _editorNodeKey;
+    QWidget* _musicHolder{nullptr};
+    QString _musicNodeKey;
+    AboutPage* _aboutPage{nullptr};
     QMap<QString, QString> _aiPageMap; // AI open_page 工具：page名 → 导航节点key
     int _contactMsg;
     QSystemTrayIcon* _trayIcon{nullptr}; // 系统托盘

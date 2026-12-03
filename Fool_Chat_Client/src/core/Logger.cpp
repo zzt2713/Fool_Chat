@@ -71,8 +71,10 @@ Logger::Logger() {
     logDate_ = TodayStr();
     CleanupOldLogs("foolchat_" + logDate_ + ".log");
     logFile_.open(currentLogPath(), std::ios::app);
+    // 日志文件打不开时降级为不落盘：构造中抛异常会触发 terminate 回调，
+    // 而该回调再次调用 getInstance() 会等待同一个静态初始化锁，造成死锁
     if (!logFile_.is_open()) {
-        throw std::runtime_error("Logger could not open log file");
+        std::cerr << "Logger: cannot open log file, fallback to stderr only" << std::endl;
     }
 }
 

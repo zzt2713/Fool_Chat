@@ -23,10 +23,35 @@
 #include <QVBoxLayout>
 #include <QFileDialog>
 #include "qsplitter.h"
+#include "ElaPlainTextEdit.h"
+#include "ElaDialog.h"
+#include <QProcess>
+#include <QFontDatabase>
+#include <QStandardPaths>
+#include <QTextCursor>
 
 static QString getCppDemo()
 {
     return "// demo...";
+}
+
+// 脚本语言在 Windows 上的常见命令名差异：python 通常不是 python3
+// 返回完整路径，避免 start() 二次解析时命中不同位置
+QString EditorPage::findInterpreter(const QStringList& candidates)
+{
+    for (const QString& name : candidates) {
+        const QString path = QStandardPaths::findExecutable(name);
+        if (path.isEmpty()) {
+            continue;
+        }
+        // 跳过 Windows 应用商店的重定向存根：它不是解释器本体，
+        // 直接执行会返回 9009（命令不存在）
+        if (path.contains(QLatin1String("WindowsApps"), Qt::CaseInsensitive)) {
+            continue;
+        }
+        return path;
+    }
+    return QString();
 }
 
 EditorPage::EditorPage(QWidget *parent)
@@ -49,6 +74,10 @@ EditorPage::EditorPage(QWidget *parent)
     saveFileBtn->setElaIcon(ElaIconType::FileArrowDown);
     saveFileBtn->setFixedWidth(150);
 
+    ElaPushButton *runBtn = new ElaPushButton("运行", this);
+    runBtn->setElaIcon(ElaIconType::CirclePlay);
+    runBtn->setFixedWidth(120);
+
     ElaScrollPageArea *langArea = new ElaScrollPageArea(this);
     QHBoxLayout *langLayout = new QHBoxLayout(langArea);
     langLayout->addWidget(new ElaText("语言", 15, this));
@@ -57,6 +86,8 @@ EditorPage::EditorPage(QWidget *parent)
     langLayout->addWidget(insertFileBtn);
     langLayout->addSpacing(5);
     langLayout->addWidget(saveFileBtn);
+    langLayout->addSpacing(5);
+    langLayout->addWidget(runBtn);
     langLayout->addStretch();
 
     _codeEditor = new ElaCodeEditor(this);
@@ -68,6 +99,28 @@ EditorPage::EditorPage(QWidget *parent)
     _set_Md->setBorderRadius(8);
     _set_Md->setMarkdown(getCppDemo());
     _set_Md->setVisible(_index == 8);
+
+    // 输出窗口按需创建，见 ensureOutputDialog()
+    _outputDlg = nullptr;
+    _outputView = nullptr;
+
+    _proc = new QProcess(this);
+    _proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(_proc, &QProcess::readyReadStandardOutput, this, [this]() {
+        appendOutput(QString::fromLocal8Bit(_proc->readAllStandardOutput()));
+    });
+    connect(_proc, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+        if (status == QProcess::CrashExit) {
+            appendOutput("\n[进程被终止]\n");
+        } else {
+            appendOutput(QString("\n[进程结束，退出码 %1]\n").arg(exitCode));
+        }
+    });
+    connect(_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            appendOutput("\n[启动失败：找不到解释器]");
+        }
+    });
 
     _updateTimer = new QTimer(this);
     _updateTimer->setInterval(300);
@@ -158,7 +211,11 @@ EditorPage::EditorPage(QWidget *parent)
         }
     });
 
-    // 左右分屏
+    connect(runBtn, &ElaPushButton::clicked, this, [this]() {
+        runCode();
+    });
+
+    // 代码编辑器与 Markdown 预览左右分屏
     QSplitter *splitter = new QSplitter(Qt::Horizontal, this);
     splitter->addWidget(_codeEditor);
     splitter->addWidget(_set_Md);
@@ -183,6 +240,125 @@ EditorPage::EditorPage(QWidget *parent)
     });
 }
 
+void EditorPage::ensureOutputDialog()
+{
+    if (_outputDlg != nullptr) {
+        return;
+    }
+
+    _outputDlg = new ElaDialog(this->window());
+    _outputDlg->setAttribute(Qt::WA_DeleteOnClose);
+    _outputDlg->setWindowTitle("运行输出");
+    _outputDlg->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
+    _outputDlg->resize(760, 420);
+
+    _outputView = new ElaPlainTextEdit(_outputDlg);
+    _outputView->setReadOnly(true);
+    _outputView->setMaximumBlockCount(2000);
+    QFont monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    monoFont.setPointSize(10);
+    _outputView->setFont(monoFont);
+    _outputView->setPlaceholderText("运行输出将显示在此处");
+
+    QVBoxLayout *layout = new QVBoxLayout(_outputDlg);
+    layout->setContentsMargins(16, 12, 16, 16);
+    layout->addWidget(_outputView);
+
+    // 窗口被关闭时同步置空，避免后续访问悬空指针
+    connect(_outputDlg, &QObject::destroyed, this, [this]() {
+        _outputDlg = nullptr;
+        _outputView = nullptr;
+    });
+}
+
+void EditorPage::appendOutput(const QString& text)
+{
+    if (text.isEmpty() || _outputView == nullptr) {
+        return;
+    }
+    _outputView->moveCursor(QTextCursor::End);
+    _outputView->insertPlainText(text);
+    _outputView->moveCursor(QTextCursor::End);
+}
+
+void EditorPage::stopRun()
+{
+    if (_proc->state() != QProcess::NotRunning) {
+        _proc->kill();
+    }
+}
+
+void EditorPage::runCode()
+{
+    if (_proc->state() != QProcess::NotRunning) {
+        ensureOutputDialog();
+        appendOutput("\n[上一次运行尚未结束，请等待或终止]\n");
+        return;
+    }
+
+    ensureOutputDialog();
+
+    // 下拉框顺序：0 C++ / 1 C / 2 C# / 3 Python / 4 JavaScript / 5 Lua / 6 Rust / 7 PHP / 8 Markdown
+    QString program;
+    QStringList args;
+    switch (_index) {
+    case 3: {
+        program = findInterpreter({"python3", "python"});
+        if (program.isEmpty()) {
+            appendOutput("[未找到 Python 解释器，请先安装]\n");
+            return;
+        }
+        args << "-c";
+        break;
+    }
+    case 4: {
+        program = findInterpreter({"node", "nodejs"});
+        if (program.isEmpty()) {
+            appendOutput("[未找到 Node.js 解释器，请先安装]\n");
+            return;
+        }
+        args << "-e";
+        break;
+    }
+    case 5: {
+        program = findInterpreter({"lua", "lua5.4", "lua5.3"});
+        if (program.isEmpty()) {
+            appendOutput("[未找到 Lua 解释器，请先安装]\n");
+            return;
+        }
+        args << "-e";
+        break;
+    }
+    case 7: {
+        program = findInterpreter({"php"});
+        if (program.isEmpty()) {
+            appendOutput("[未找到 PHP 解释器，请先安装]\n");
+            return;
+        }
+        args << "-r";
+        break;
+    }
+    default:
+        appendOutput("[当前语言需要编译，暂不支持直接运行]\n");
+        return;
+    }
+
+    args << _codeEditor->getCode();
+
+    if (_outputDlg != nullptr && !_outputDlg->isVisible()) {
+        _outputDlg->moveToCenter();
+        _outputDlg->show();
+    }
+
+    appendOutput("────────── 开始运行 ──────────\n");
+    _proc->start(program, args);
+}
+
 EditorPage::~EditorPage()
 {
+    // 页面销毁时终止残留进程，避免孤儿进程
+    if (_proc != nullptr && _proc->state() != QProcess::NotRunning) {
+        _proc->kill();
+        _proc->waitForFinished(1000);
+    }
 }
