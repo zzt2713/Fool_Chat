@@ -2,18 +2,20 @@
 #include <QDebug>
 #include <QMessageBox>
 #include <QMenu>
+#include <ElaMenu.h>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QPainterPath>
+#include "uitokens.h"
 
 
 MessageTextEdit::MessageTextEdit(QWidget *parent)
     : QTextEdit(parent)
 {
-
-    //this->setStyleSheet("border: none;");
-    this->setMaximumHeight(60);
-    //    connect(this,SIGNAL(textChanged()),this,SLOT(textEditChanged()));
+    // 高度由 .ui / 外层 splitter 决定，这里不能再写死上限（原来 60 会盖掉 .ui 的 96）
+    setMaximumHeight(QWIDGETSIZE_MAX);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 }
 
 MessageTextEdit::~MessageTextEdit()
@@ -84,7 +86,8 @@ void MessageTextEdit::dropEvent(QDropEvent *event)
 
 void MessageTextEdit::contextMenuEvent(QContextMenuEvent *event)
 {
-    QMenu menu(this);
+    // 统一用 ElaMenu：原生 QMenu 不跟随主题
+    ElaMenu menu(this);
 
     QAction* undoAct = menu.addAction(QStringLiteral("撤销"));
     undoAct->setEnabled(document()->isUndoAvailable());
@@ -185,7 +188,9 @@ void MessageTextEdit::insertTextFile(const QString &url)
 
     QPixmap pix = getFileIconPixmap(url);
     QTextCursor cursor = this->textCursor();
-    cursor.insertImage(pix.toImage(),url);
+    cursor.insertImage(pix.toImage(), url);
+    // 连续拖多个文件时不粘连，插一个空格分隔
+    cursor.insertText(QStringLiteral(" "));
     insertMsgList(mMsgList,"file",url,pix);
 }
 
@@ -258,38 +263,79 @@ QStringList MessageTextEdit::getUrl(QString text)
     return urls;
 }
 
+// 输入框里的文件预览块：图标 + 文件名 + 大小，圆角卡片样式
+// 关键点：
+//   1. 按 devicePixelRatio 画到物理像素，高 DPI 下不发糊
+//   2. 颜色取主题 token，暗色主题下不再是黑字
+//   3. 文件名按固定宽度省略，避免长名字把输入框撑爆
 QPixmap MessageTextEdit::getFileIconPixmap(const QString &url)
 {
-    QFileIconProvider provder;
-    QFileInfo fileinfo(url);
-    QIcon icon = provder.icon(fileinfo);
+    QFileIconProvider provider;
+    const QFileInfo fileInfo(url);
+    const QIcon icon = provider.icon(fileInfo);
+    const QString sizeText = getFileSize(fileInfo.size());
 
-    QString strFileSize = getFileSize(fileinfo.size());
-    //qDebug() << "FileSize=" << fileinfo.size();
+    const qreal dpr = devicePixelRatioF() > 0 ? devicePixelRatioF() : 1.0;
 
-    QFont font(QString("宋体"),10,QFont::Normal,false);
-    QFontMetrics fontMetrics(font);
-    QSize textSize = fontMetrics.size(Qt::TextSingleLine, fileinfo.fileName());
+    // 逻辑尺寸（单位：像素，未乘 dpr）
+    constexpr int kHeight = 52;
+    constexpr int kIconSize = 32;
+    constexpr int kPadX = 10;
+    constexpr int kPadY = 8;
+    constexpr int kGap = 10;
+    constexpr int kTextMaxWidth = 180;
 
-    QSize FileSize = fontMetrics.size(Qt::TextSingleLine, strFileSize);
-    int maxWidth = textSize.width() > FileSize.width() ? textSize.width() :FileSize.width();
-    QPixmap pix(50 + maxWidth + 10, 50);
-    pix.fill();
+    QFont nameFont = font();
+    nameFont.setPixelSize(13);
+    QFont sizeFont = font();
+    sizeFont.setPixelSize(11);
 
-    QPainter painter;
-    // painter.setRenderHint(QPainter::Antialiasing, true);
-    //painter.setFont(font);
-    painter.begin(&pix);
-    // 文件图标
-    QRect rect(0, 0, 50, 50);
-    painter.drawPixmap(rect, icon.pixmap(40,40));
-    painter.setPen(Qt::black);
-    // 文件名称
-    QRect rectText(50+10, 3, textSize.width(), textSize.height());
-    painter.drawText(rectText, fileinfo.fileName());
-    // 文件大小
-    QRect rectFile(50+10, textSize.height()+5, FileSize.width(), FileSize.height());
-    painter.drawText(rectFile, strFileSize);
+    const QFontMetrics nameFm(nameFont);
+    const QFontMetrics sizeFm(sizeFont);
+    const QString elidedName =
+        nameFm.elidedText(fileInfo.fileName(), Qt::ElideMiddle, kTextMaxWidth);
+    const int textW = qMax(nameFm.horizontalAdvance(elidedName),
+                           sizeFm.horizontalAdvance(sizeText));
+
+    const int width = kPadX + kIconSize + kGap + textW + kPadX;
+
+    QPixmap pix(static_cast<int>(width * dpr), static_cast<int>(kHeight * dpr));
+    pix.setDevicePixelRatio(dpr);
+    pix.fill(Qt::transparent);
+
+    QPainter painter(&pix);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    // 圆角底：用主题的输入框底色，暗色下自然变深
+    const QRectF bgRect(0, 0, width, kHeight);
+    QColor bg = UITokens->surfaceRaised();
+    bg.setAlpha(UITokens->isDark() ? 200 : 235);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(bg);
+    painter.drawRoundedRect(bgRect, 8, 8);
+
+    // 文件图标：按 kIconSize 取原尺寸，不做拉伸变形
+    const QRect iconRect(kPadX, (kHeight - kIconSize) / 2, kIconSize, kIconSize);
+    painter.drawPixmap(iconRect, icon.pixmap(QSize(kIconSize, kIconSize), dpr));
+
+    // 文字：文件名在上、大小在下，均取主题色
+    const int textX = kPadX + kIconSize + kGap;
+    const int nameH = nameFm.height();
+    const int sizeH = sizeFm.height();
+    const int totalTextH = nameH + 2 + sizeH;
+    const int textTop = (kHeight - totalTextH) / 2;
+
+    painter.setFont(nameFont);
+    painter.setPen(UITokens->text());
+    painter.drawText(QRect(textX, textTop, textW, nameH),
+                     Qt::AlignLeft | Qt::AlignVCenter, elidedName);
+
+    painter.setFont(sizeFont);
+    painter.setPen(UITokens->textSecondary());
+    painter.drawText(QRect(textX, textTop + nameH + 2, textW, sizeH),
+                     Qt::AlignLeft | Qt::AlignVCenter, sizeText);
+
     painter.end();
     return pix;
 }

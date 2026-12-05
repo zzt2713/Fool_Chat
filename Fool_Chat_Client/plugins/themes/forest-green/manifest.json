@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.theme.forest-green",
+  "name": "森林绿",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "自然绿调，柔和护眼",
+  "type": "theme",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": true
+}

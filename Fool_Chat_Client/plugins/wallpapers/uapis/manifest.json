@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.wallpaper.uapis",
+  "name": "uapis",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "uapis 随机图片接口，含动漫、表情包、福瑞、壁纸等分类",
+  "type": "wallpaper",
+  "entry": "source.json",
+  "builtin": true,
+  "defaultEnabled": true,
+  "minAppVersion": "1.0.0"
+}

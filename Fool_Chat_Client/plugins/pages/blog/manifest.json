@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.page.blog",
+  "name": "博客文章",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "在客户端内浏览 foolblog.me 的最新文章，点击卡片用浏览器阅读全文",
+  "type": "page",
+  "builtin": true,
+  "defaultEnabled": false,
+  "minAppVersion": "1.0.0"
+}

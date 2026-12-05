@@ -1,0 +1,11 @@
+{
+  "quietHours": {
+    "start": "22:00",
+    "end": "08:00"
+  },
+  "priorityKeywords": [
+    "紧急",
+    "重要",
+    "urgent"
+  ]
+}

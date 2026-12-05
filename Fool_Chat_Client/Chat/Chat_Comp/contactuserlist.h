@@ -9,6 +9,7 @@
 #include "usermgr.h"
 
 class ConUserItem;
+class GroupTipItem;
 class QLabel;
 
 class ContactUserList: public QListWidget
@@ -18,6 +19,8 @@ public:
     ContactUserList(QWidget* parent = nullptr);
     void ShowRedPoint(bool bshow = true);
     ~ContactUserList();
+    // 外部（刷新/分页）补好友条目：统一走这里，才能纳入折叠分组管理
+    void addContactItem(std::shared_ptr<FriendInfo> friend_info);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -26,8 +29,17 @@ protected:
 private:
     void addContactUserList();
     void updateEmptyLabel();
+    // 空态文字/颜色按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
+    // 分组条右侧显示好友总数
+    void updateGroupCount();
+    // 新增好友条目挂到联系人分组下（折叠状态下保持隐藏）
+    void insertContactRow(QListWidgetItem* item);
     ConUserItem* _add_friend_item;
     QListWidgetItem * _groupitem;
+    GroupTipItem* _groupTip{nullptr};          // 联系人分组头（可折叠）
+    QList<QListWidgetItem*> _contactRows;      // 好友条目（折叠时统一隐藏）
+    bool _contactsExpanded{true};
     bool _load_pending;
     QLabel* _emptyLabel{nullptr}; // 空列表占位提示
 
@@ -39,6 +51,8 @@ public slots:
     void slot_remove_contact_user(int uid);
     // 好友上下线：按 uid 遍历刷新条目状态点
     void slot_friend_status(int uid, int status);
+    // 点击"联系人"分组头：展开/收起好友列表
+    void slot_toggle_contacts_group();
     bool hasItemForUid(int uid) const;
 
 signals:

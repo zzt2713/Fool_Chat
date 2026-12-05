@@ -29,6 +29,10 @@ protected:
     void paintEvent(QPaintEvent *event);
 private:
     void loadApplyList();
+    // 标题条底色按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
+    // 右上角待处理数量刷新
+    void refreshCount();
     Ui::ApplyFriendPage *ui;
     std::unordered_map<int, ApplyFriendItem*> _unauth_items;
 public slots:

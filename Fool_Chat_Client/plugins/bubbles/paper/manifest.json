@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.bubble.paper",
+  "name": "纸张气泡",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "米色纸张质感，细描边 + 硬投影",
+  "type": "bubble-style",
+  "entry": "bubble.json",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": false
+}

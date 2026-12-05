@@ -1,0 +1,29 @@
+{
+  "provider": "Picsum",
+  "items": [
+    {
+      "id": "picsum.random",
+      "name": "随机摄影图",
+      "group": "综合",
+      "url": "https://picsum.photos/1920/1080"
+    },
+    {
+      "id": "picsum.grayscale",
+      "name": "黑白摄影",
+      "group": "综合",
+      "url": "https://picsum.photos/1920/1080?grayscale"
+    },
+    {
+      "id": "picsum.blur",
+      "name": "模糊背景",
+      "group": "特殊效果",
+      "url": "https://picsum.photos/1920/1080?blur=2"
+    },
+    {
+      "id": "picsum.small",
+      "name": "轻量小图",
+      "group": "特殊效果",
+      "url": "https://picsum.photos/800/450"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.theme.night-purple",
+  "name": "暗夜紫",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "深紫暗色调，夜间使用舒适",
+  "type": "theme",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": true
+}

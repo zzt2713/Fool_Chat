@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.notifyrule.quiet",
+  "name": "免打扰规则",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "22:00 至次日 08:00 不弹消息通知，含「紧急」的消息除外",
+  "type": "notify-rule",
+  "entry": "rules.json",
+  "minAppVersion": "1.0.0",
+  "defaultEnabled": false
+}

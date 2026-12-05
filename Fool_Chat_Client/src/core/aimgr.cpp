@@ -1,5 +1,8 @@
 #include "aimgr.h"
 #include "ElaTheme.h"
+#include "apppaths.h"
+#include "Logger.h"
+#include "pluginapibridge.h"
 #include "usermgr.h"
 #include "tcpmgr.h"
 #include <QNetworkReply>
@@ -31,12 +34,19 @@ AiMgr::AiMgr()
     registerBuiltinTools();
 }
 
-void AiMgr::registerTool(const AiTool& tool)
+bool AiMgr::registerTool(const AiTool& tool)
 {
     if (tool.name.isEmpty() || !tool.handler) {
-        return;
+        return false;
+    }
+    // 同名工具拒绝覆盖：内置工具被插件悄悄替换后，AI 行为会变而用户无感知。
+    // 插件加载方需先注销再注册才能热替换，这样至少是显式行为。
+    if (_tools.contains(tool.name)) {
+        LOG_WARN("AI 工具名冲突，已拒绝注册：" + tool.name.toStdString());
+        return false;
     }
     _tools.insert(tool.name, tool);
+    return true;
 }
 
 void AiMgr::unregisterTool(const QString& name)
@@ -195,7 +205,7 @@ void AiMgr::registerBuiltinTools()
     registerTool({"set_notify", "查询或开关桌面消息通知（不带 on 参数为查询当前状态）",
                   schema({{"on", onProp}}, {}),
                   [](const QJsonObject& args) -> QString {
-                      QSettings settings(QCoreApplication::applicationDirPath() + "/ui_settings.ini",
+                      QSettings settings(AppPaths::uiSettingsFile(),
                                          QSettings::IniFormat);
                       const bool on = args.contains(QLatin1String("on"))
                                           ? args.value(QLatin1String("on")).toBool()
@@ -208,28 +218,73 @@ void AiMgr::registerBuiltinTools()
                           .arg(on ? "true" : "false");
                   }});
 
-    registerTool({"query_contacts", "查询通讯录好友及在线状态", schema({}, {}),
+    // 好友数据与插件 app.getFriends() 共用 PluginApiBridge，避免两套遍历逻辑分叉
+    registerTool({"query_contacts", "查询通讯录好友及在线状态（含 uid）。"
+                                    "用于直接回答用户关于好友的问题；插件工具里的同类能力仅供插件内部使用",
+                  schema({}, {}),
                   [](const QJsonObject&) -> QString {
-                      QJsonArray friends;
+                      // includePrivate=true：内置工具沿用 DisplayName 的「备注 > 昵称 > 账号」规则
+                      const QJsonObject root = QJsonDocument::fromJson(
+                          PluginApiBridge::instance()->getFriends(true).toUtf8()).object();
+                      QJsonObject data = root.value(QLatin1String("data")).toObject();
+                      // 内置工具返回 online 布尔与在线计数，保持旧字段不变
+                      const QJsonArray friends = data.value(QLatin1String("friends")).toArray();
+                      QJsonArray shaped;
                       int online = 0;
-                      for (const auto& f : UserMgr::GetInstance()->GetAllFriends()) {
-                          if (f == nullptr) {
-                              continue;
-                          }
+                      for (const QJsonValue& v : friends) {
+                          const QJsonObject f = v.toObject();
                           QJsonObject item;
-                          item["name"] = f->DisplayName();
-                          item["online"] = (f->_status == 1);
-                          friends.append(item);
-                          if (f->_status == 1) {
+                          item["uid"] = f.value(QLatin1String("uid"));
+                          const QString back = f.value(QLatin1String("back")).toString();
+                          const QString nick = f.value(QLatin1String("nick")).toString();
+                          item["name"] = !back.isEmpty() ? back
+                                         : (!nick.isEmpty() ? nick
+                                                            : f.value(QLatin1String("name")));
+                          const bool isOnline = f.value(QLatin1String("status")).toInt() == 1;
+                          item["online"] = isOnline;
+                          shaped.append(item);
+                          if (isOnline) {
                               ++online;
                           }
                       }
-                      QJsonObject data;
-                      data["total"] = static_cast<int>(friends.size());
+                      data["friends"] = shaped;
                       data["online"] = online;
-                      data["friends"] = friends;
+
+                      // 界面回执：在线好友优先，不够 5 个再补离线（卡片上标灰），
+                      // 否则好友全离线时卡片只剩一行数字，看起来像坏了
+                      QJsonArray uiFriends;
+                      QJsonArray offlineFriends;
+                      for (const QJsonValue& v : shaped) {
+                          const QJsonObject f = v.toObject();
+                          const bool online = f.value(QLatin1String("online")).toBool();
+                          QJsonObject item{{"uid", f.value(QLatin1String("uid"))},
+                                           {"name", f.value(QLatin1String("name"))},
+                                           {"online", online}};
+                          if (online) {
+                              if (uiFriends.size() < 5) {
+                                  uiFriends.append(item);
+                              }
+                          }
+                          else if (offlineFriends.size() < 5) {
+                              offlineFriends.append(item);
+                          }
+                      }
+                      for (const QJsonValue& v : offlineFriends) {
+                          if (uiFriends.size() >= 5) {
+                              break;
+                          }
+                          uiFriends.append(v);
+                      }
+                      QJsonObject uiData{{"title", QStringLiteral("通讯录")},
+                                         {"tool", QStringLiteral("query_contacts")},
+                                         {"total", shaped.size()},
+                                         {"online", online},
+                                         {"friends", uiFriends}};
                       return QString::fromUtf8(
-                          QJsonDocument(QJsonObject{{"status", "ok"}, {"data", data}})
+                          QJsonDocument(QJsonObject{
+                                            {"status", "ok"},
+                                            {"data", data},
+                                            {"ui", QJsonObject{{"kind", "contacts"}, {"data", uiData}}}})
                               .toJson(QJsonDocument::Compact));
                   }});
 
@@ -241,8 +296,15 @@ void AiMgr::registerBuiltinTools()
                       if (notices.isEmpty()) {
                           data["note"] = QStringLiteral("通知列表为空或尚未加载");
                       }
+                      // 界面回执：原样带过去，卡片只取前 3 条
+                      QJsonObject uiData{{"title", QStringLiteral("通知公告")},
+                                         {"tool", QStringLiteral("query_notices")},
+                                         {"notices", notices}};
                       return QString::fromUtf8(
-                          QJsonDocument(QJsonObject{{"status", "ok"}, {"data", data}})
+                          QJsonDocument(QJsonObject{
+                                            {"status", "ok"},
+                                            {"data", data},
+                                            {"ui", QJsonObject{{"kind", "notices"}, {"data", uiData}}}})
                               .toJson(QJsonDocument::Compact));
                   }});
 
@@ -300,6 +362,7 @@ void AiMgr::SendChat(const QVector<AiMessage>& history, const QString& userText)
     _busy = true;
     _toolRounds = 0;
     _degradeExecuted = false;
+    _toolUis = QJsonArray();
     _retryCount = 0;
     _sseBuf.clear();
     _streamText.clear();
@@ -361,8 +424,10 @@ void AiMgr::postCompletion(bool withTools)
         body["tools"] = tools;
         body["tool_choice"] = "auto";
     }
-    // 闲聊流式；工具调用与降级 JSON 协议保持非流式（整包解析）
-    const bool streaming = !withTools && !_toolsUnsupported;
+    // 闲聊流式；工具调用与降级 JSON 协议保持非流式（整包解析）。
+    // 工具轮次结束后同样非流式：流式会把最终回复先逐字画成文字气泡，
+    // 等 sig_ai_reply 到了再换成回执卡，用户会看到内容闪一下变样
+    const bool streaming = !withTools && !_toolsUnsupported && _toolRounds == 0;
     body["stream"] = streaming;
 
     QNetworkRequest req(QUrl(_baseUrl + QStringLiteral("/chat/completions")));
@@ -561,7 +626,23 @@ QString AiMgr::executeToolCall(const QJsonObject& toolCall)
     if (it == _tools.cend() || !it.value().handler) {
         return QStringLiteral("{\"status\":\"error\",\"reason\":\"unknown tool\"}");
     }
-    return it.value().handler(args);
+    const QString result = it.value().handler(args);
+    LOG_INFO("AI 工具执行：" + name.toStdString() + " → " + result.toStdString());
+
+    // 工具可在返回体里附带 "ui":{"kind":...,"data":{...}}，声明气泡该渲染成哪种界面。
+    // 只透传给界面，不影响回填给模型的 JSON。
+    const QJsonObject ui = QJsonDocument::fromJson(result.toUtf8())
+                               .object()
+                               .value(QLatin1String("ui"))
+                               .toObject();
+    if (!ui.isEmpty() && !ui.value(QLatin1String("kind")).toString().isEmpty()) {
+        _toolUis.append(ui);
+        LOG_INFO("AI 工具回执 kind=" + ui.value(QLatin1String("kind")).toString().toStdString());
+    }
+    else {
+        LOG_INFO("AI 工具未声明 ui，走文字回复");
+    }
+    return result;
 }
 
 QJsonObject AiMgr::extractToolJson(const QString& text) const
@@ -579,7 +660,9 @@ void AiMgr::finishReply(const QString& text)
 {
     _busy = false;
     _retryCount = 0;
-    emit sig_ai_reply(text);
+    // 回执随回复一起走：消息在接收方构造时就能带上 _uis，
+    // 不需要事后再去视图里找气泡替换
+    emit sig_ai_reply(text, _toolUis);
 }
 
 void AiMgr::finishError(const QString& reason)

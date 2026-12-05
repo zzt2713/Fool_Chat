@@ -1,0 +1,16 @@
+{
+  "id": "com.foolchat.widget.clock",
+  "name": "时钟面板",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "QML 编写的实时时钟，演示 widget 插件（nav-page 挂载点）",
+  "type": "widget",
+  "entry": "page.qml",
+  "mount": "nav-page",
+  "navTitle": "时钟",
+  "navIcon": "Clock",
+  "navGroup": "社交动态",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": false
+}

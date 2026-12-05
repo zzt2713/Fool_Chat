@@ -1,0 +1,11 @@
+{
+  "provider": "LoliAPI",
+  "items": [
+    {
+      "id": "loliapi.pc",
+      "name": "二次元电脑图",
+      "group": "动漫",
+      "url": "https://www.loliapi.com/acg/pc/"
+    }
+  ]
+}

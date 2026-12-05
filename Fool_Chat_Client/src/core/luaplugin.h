@@ -4,6 +4,7 @@
 #include "plugin_api.h"
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 
 struct lua_State;
 
@@ -41,11 +42,18 @@ public:
      */
     QString invoke(const QJsonObject& args);
 
+    /** 插件 id，宿主 API 里用于限流与日志 */
+    const QString& pluginId() const { return _manifest.id; }
+    /** 判断 manifest 是否声明了某项权限 */
+    bool hasPermission(const QString& name) const;
+
 private:
     /** 把宿主侧可用的 API 注入到 lua_State 的 app 表 */
     void registerHostApi();
 
     PluginManifest _manifest;
+    /** manifest 声明的权限名，未声明的 app.* 调用直接返回错误 */
+    QStringList _permissions;
     lua_State* _L = nullptr;
     QString _toolName;
     QString _toolDescription;

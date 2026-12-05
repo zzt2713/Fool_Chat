@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.bubble.glass",
+  "name": "玻璃气泡",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "半透明底，壁纸能透出来",
+  "type": "bubble-style",
+  "entry": "bubble.json",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": false
+}

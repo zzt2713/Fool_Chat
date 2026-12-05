@@ -2,7 +2,9 @@
 #include <QScrollBar>
 #include <QApplication>
 #include <QWheelEvent>
+#include <QLabel>
 #include "ElaScrollBar.h"
+#include "uitokens.h"
 #include <QTimer>
 #include <QStyleOption>
 #include <QEvent>
@@ -20,9 +22,13 @@ ChatView::ChatView(QWidget *parent):QWidget(parent),isAppended(false)
 
     QWidget *w = new QWidget(this);
     w->setObjectName("chat_bg");
-    w->setAutoFillBackground(true);
+    // 必须关掉自动填充，否则 QWidget 会用 palette 底色把滚动的消息区刷成实色
+    w->setAutoFillBackground(false);
 
     QVBoxLayout *pVLayout_1 = new QVBoxLayout();
+    // 消息流左右留白 + 条目间距，避免气泡贴边
+    pVLayout_1->setContentsMargins(16, 12, 16, 8);
+    pVLayout_1->setSpacing(10);
     pVLayout_1->addWidget(new QWidget(), 100000);
     w->setLayout(pVLayout_1);
     m_pScrollArea->setWidget(w);
@@ -40,6 +46,39 @@ ChatView::ChatView(QWidget *parent):QWidget(parent),isAppended(false)
     m_pScrollArea->setWidgetResizable(true);
     m_pScrollArea->installEventFilter(this);
     initStyleSheet();
+
+    // 空态提示：没有消息时居中显示，避免大片空白
+    _emptyLabel = new QLabel("还没有消息，说点什么吧", m_pScrollArea->viewport());
+    _emptyLabel->setAlignment(Qt::AlignCenter);
+    _emptyLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+    });
+    updateEmptyVisible();
+}
+
+// 空态文字颜色按 token 重刷（主题切换后调用）
+void ChatView::applyThemeStyle()
+{
+    if (_emptyLabel == nullptr) {
+        return;
+    }
+    _emptyLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 12px;").arg(UiTokens::qss(UITokens->textSecondary())));
+}
+
+// 没有消息条目时显示空态
+void ChatView::updateEmptyVisible()
+{
+    if (_emptyLabel == nullptr) {
+        return;
+    }
+    auto* lay = qobject_cast<QVBoxLayout*>(m_pScrollArea->widget()->layout());
+    // 布局里最后一个是撑满用的弹簧，条目数 = count - 1
+    const int items = lay != nullptr ? qMax(0, lay->count() - 1) : 0;
+    _emptyLabel->setGeometry(m_pScrollArea->viewport()->rect());
+    _emptyLabel->setVisible(items == 0);
 }
 
 ChatView::~ChatView()
@@ -52,6 +91,20 @@ void ChatView::appendItem(QWidget *item)
     QVBoxLayout *vl = qobject_cast<QVBoxLayout *>(m_pScrollArea->widget()->layout());
     vl->insertWidget(vl->count()-1, item);
     isAppended = true;
+    updateEmptyVisible();
+}
+
+bool ChatView::isAtBottom() const
+{
+    QScrollBar* bar = m_pScrollArea->verticalScrollBar();
+    // 留 4px 容差：亚像素布局下 value 与 maximum 常有 1~2px 误差
+    return bar->value() >= bar->maximum() - 4;
+}
+
+void ChatView::scrollToBottom()
+{
+    QScrollBar* bar = m_pScrollArea->verticalScrollBar();
+    bar->setSliderPosition(bar->maximum());
 }
 
 void ChatView::removeItem(QWidget *item)
@@ -68,6 +121,7 @@ void ChatView::removeItem(QWidget *item)
         vl->removeWidget(item);
         item->deleteLater();
     }
+    updateEmptyVisible();
 }
 
 void ChatView::prependItem(QWidget *item)
@@ -161,5 +215,6 @@ void ChatView::removeAllItem()
             delete item;
         }
     }
+    updateEmptyVisible();
 }
 

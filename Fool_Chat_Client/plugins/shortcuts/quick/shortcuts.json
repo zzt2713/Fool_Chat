@@ -1,0 +1,10 @@
+{
+  "bindings": [
+    { "keys": "Ctrl+1", "action": "open_page", "arg": "chat" },
+    { "keys": "Ctrl+2", "action": "open_page", "arg": "contacts" },
+    { "keys": "Ctrl+3", "action": "open_page", "arg": "notice" },
+    { "keys": "Ctrl+Shift+D", "action": "switch_theme", "arg": "dark" },
+    { "keys": "Ctrl+Shift+L", "action": "switch_theme", "arg": "light" },
+    { "keys": "Ctrl+Shift+W", "action": "window_center" }
+  ]
+}

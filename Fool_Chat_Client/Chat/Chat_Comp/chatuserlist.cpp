@@ -1,5 +1,7 @@
 #include "chatuserlist.h"
 #include "usermgr.h"
+#include "uitokens.h"
+#include "listitemdelegate.h"
 #include <QScrollBar>
 #include <QDebug>
 #include <QTimer>
@@ -11,16 +13,29 @@ ChatUserList::ChatUserList(QWidget *parent):QListWidget(parent)
     Q_UNUSED(parent);
     this->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     this->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // 条目背景（选中主色淡底 / 悬停淡底）由委托统一绘制
+    setItemDelegate(new ListItemDelegate(this));
+    setMouseTracking(true);
     // 安装事件过滤器
     this->viewport()->installEventFilter(this);
 
     _emptyLabel = new QLabel("暂无会话，快去找个好友聊天吧", this->viewport());
     _emptyLabel->setAlignment(Qt::AlignCenter);
-    _emptyLabel->setStyleSheet("color: rgba(128, 128, 128, 0.9); font-size: 14px;");
     _emptyLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+        viewport()->update();
+    });
     connect(model(), &QAbstractItemModel::rowsInserted, this, [this]() { updateEmptyLabel(); });
     connect(model(), &QAbstractItemModel::rowsRemoved, this, [this]() { updateEmptyLabel(); });
     updateEmptyLabel();
+}
+
+void ChatUserList::applyThemeStyle()
+{
+    _emptyLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 12px;").arg(UiTokens::qss(UITokens->textSecondary())));
 }
 
 void ChatUserList::updateEmptyLabel()

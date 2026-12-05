@@ -16,10 +16,13 @@
 NoticePage::NoticePage(QWidget *parent):Page_Base(parent)
 {
     setWindowTitle("通知");
+    setAttribute(Qt::WA_StyledBackground, false);
     QWidget* content = new QWidget();
     content->setWindowTitle("通知");
+    // 壁纸环境：页面容器保持不画背景
+    content->setAttribute(Qt::WA_StyledBackground, false);
     QVBoxLayout* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(30, 30, 30, 30);
+    layout->setContentsMargins(30, 24, 30, 24);
     layout->setSpacing(15);
 
     _selector = new ElaSelectorBar(this);

@@ -1,5 +1,6 @@
 #include "login.h"
 #include "ui_login.h"
+#include "../../src/core/apppaths.h"
 #include "../core/dbmanager.h"
 #include "../widgets/msgtip.h"
 #include "../core/httpmgr.h"
@@ -201,7 +202,7 @@ void login::slot_forget_pwd()
 void login::loadAccounts()
 {
     // 不能存 config.ini：构建产物会被 PostBuild 覆盖
-    QSettings settings(QCoreApplication::applicationDirPath() + "/accounts.ini", QSettings::IniFormat);
+    QSettings settings(AppPaths::accountsFile(), QSettings::IniFormat);
     _lastUser = settings.value("last_user").toString();
     _savedAccounts.clear();
     _accountOrder.clear();
@@ -220,7 +221,7 @@ void login::loadAccounts()
 
 void login::writeAccounts()
 {
-    QSettings settings(QCoreApplication::applicationDirPath() + "/accounts.ini", QSettings::IniFormat);
+    QSettings settings(AppPaths::accountsFile(), QSettings::IniFormat);
     settings.setValue("last_user", _lastUser);
     settings.remove("accounts");
     settings.beginWriteArray("accounts");

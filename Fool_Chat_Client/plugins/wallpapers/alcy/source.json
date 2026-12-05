@@ -1,0 +1,22 @@
+{
+  "provider": "Alcy",
+  "items": [
+    { "id": "alcy.pc",     "name": "桌面横版壁纸",        "group": "壁纸", "url": "https://t.alcy.cc/pc" },
+    { "id": "alcy.mp",     "name": "手机竖版壁纸",        "group": "壁纸", "url": "https://t.alcy.cc/mp" },
+    { "id": "alcy.fj",     "name": "风景横版壁纸",        "group": "壁纸", "url": "https://t.alcy.cc/fj" },
+    { "id": "alcy.bd",     "name": "白底素材图",          "group": "素材", "url": "https://t.alcy.cc/bd" },
+    { "id": "alcy.tx",     "name": "方形头像图",          "group": "素材", "url": "https://t.alcy.cc/tx" },
+    { "id": "alcy.moez",   "name": "萌系（自适应）",      "group": "萌系", "url": "https://t.alcy.cc/moez" },
+    { "id": "alcy.moe",    "name": "萌系横版",            "group": "萌系", "url": "https://t.alcy.cc/moe" },
+    { "id": "alcy.moemp",  "name": "萌系竖版",            "group": "萌系", "url": "https://t.alcy.cc/moemp" },
+    { "id": "alcy.xhl",    "name": "小狐狸图包",          "group": "萌系", "url": "https://t.alcy.cc/xhl" },
+    { "id": "alcy.lai",    "name": "七濑胡桃表情包",      "group": "萌系", "url": "https://t.alcy.cc/lai" },
+    { "id": "alcy.mikuz",  "name": "初音未来（自适应）",  "group": "初音", "url": "https://t.alcy.cc/mikuz" },
+    { "id": "alcy.miku",   "name": "初音未来横版",        "group": "初音", "url": "https://t.alcy.cc/miku" },
+    { "id": "alcy.mikump", "name": "初音未来竖版",        "group": "初音", "url": "https://t.alcy.cc/mikump" },
+    { "id": "alcy.ysz",    "name": "原神（自适应）",      "group": "原神", "url": "https://t.alcy.cc/ysz" },
+    { "id": "alcy.ys",     "name": "原神横版",            "group": "原神", "url": "https://t.alcy.cc/ys" },
+    { "id": "alcy.ysmp",   "name": "原神竖版",            "group": "原神", "url": "https://t.alcy.cc/ysmp" },
+    { "id": "alcy.ycy",    "name": "自适应设备",          "group": "综合", "url": "https://t.alcy.cc/ycy" }
+  ]
+}

@@ -3,6 +3,8 @@
 #include <QAbstractTextDocumentLayout>
 #include <QtMath>
 #include "ElaTheme.h"
+#include "uitokens.h"
+#include "bubblestyle.h"
 
 TextBubble::TextBubble(ChatRole role, const QString &text, QWidget *parent)
     :BubbleFrame(role, parent)
@@ -12,21 +14,30 @@ TextBubble::TextBubble(ChatRole role, const QString &text, QWidget *parent)
     m_pTextEdit->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_pTextEdit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_pTextEdit->installEventFilter(this);
-    QFont font("Microsoft YaHei");
-    font.setPointSize(12);
-    m_pTextEdit->setFont(font);
-    setPlainText(text);
     setWidget(m_pTextEdit);
-    // 文字颜色绑定主题：带样式表的 QTextEdit 不吃应用 palette 更新，
-    // 不绑定的话颜色会冻结在创建时的主题（亮暗切换后字色不跟着变）
-    auto applyTextColor = [this](ElaThemeType::ThemeMode mode) {
-        const QColor color = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
+
+    // 字号与文字色都来自当前气泡样式插件；没装插件时用内置默认（14px + 主题文字色）。
+    // 必须先设字体再量宽度：setPlainText 内部会调 updateMaxWidth，
+    // 若字体还没生效，量出来的是默认字体的宽度，字号一变就折行。
+    auto applyStyle = [this]() {
+        const BubbleSideStyle s = sideStyle();
+        QFont f("Microsoft YaHei");
+        f.setPixelSize(s.fontSize > 0 ? s.fontSize : 14);
+        m_pTextEdit->setFont(f);
+        const QColor textColor = s.textColor.isEmpty()
+                                     ? UITokens->text()
+                                     : QColor(s.textColor);
         m_pTextEdit->setStyleSheet(
-            QStringLiteral("QTextEdit{background:transparent;border:none;color:%1;}").arg(color.name()));
+            QStringLiteral("QTextEdit{background:transparent;border:none;color:%1;}")
+                .arg(UiTokens::qss(textColor.isValid() ? textColor : UITokens->text())));
+        // 字号变了必须重新量宽度，否则气泡会按旧字体宽度折行
+        updateMaxWidth();
         this->update(); // 气泡底色也在主题里（BubbleFrame 自绘），一并重绘
     };
-    applyTextColor(eTheme->getThemeMode());
-    connect(eTheme, &ElaTheme::themeModeChanged, m_pTextEdit, applyTextColor);
+    applyStyle();
+    setPlainText(text);
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, m_pTextEdit, applyStyle);
+    connect(BubbleStyleMgr::instance(), &BubbleStyleMgr::sigStyleChanged, m_pTextEdit, applyStyle);
 }
 
 bool TextBubble::eventFilter(QObject *o, QEvent *e)

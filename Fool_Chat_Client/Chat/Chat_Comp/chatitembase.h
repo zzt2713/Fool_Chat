@@ -13,6 +13,8 @@ class ChatItemBase: public QWidget
 public:
     explicit ChatItemBase(ChatRole role, QWidget *parent = nullptr);
     void setUserName(const QString &name);
+    // 是否在气泡上方显示昵称：单聊不需要（对方是谁看头部就够），群聊需要
+    void setShowName(bool show);
     void setUserIcon(const QPixmap &icon);
     // 头像归属用户 uid：点击头像跳好友资料页用
     void setUserId(int uid);
@@ -44,7 +46,7 @@ private:
     QLabel *_pIconLabel;
     QWidget *_pBubble;
     int _userId{0};
-    double _baseFontPt{-1}; // 缩放基准字号（首次设置时记录）
+    int _baseFontPx{-1};    // 缩放基准像素字号（首次设置时记录）
     ElaText* _pStatus{nullptr}; // 发送状态小字
     int _sendStatus{1};         // 当前发送状态（0发送中 1已送达 2失败）
 };

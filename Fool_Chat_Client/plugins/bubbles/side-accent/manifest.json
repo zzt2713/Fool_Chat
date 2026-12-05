@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.bubble.side-accent",
+  "name": "边条气泡",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "靠头像一侧加一条主色竖条",
+  "type": "bubble-style",
+  "entry": "bubble.json",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": false
+}

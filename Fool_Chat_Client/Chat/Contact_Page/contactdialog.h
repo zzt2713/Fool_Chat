@@ -35,6 +35,8 @@ private:
     void ShowSearch(bool bsearch);
     void handleGlobalMousePress(QMouseEvent *);
     void loadMoreConUser();
+    // 列表栏/详情区底色按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

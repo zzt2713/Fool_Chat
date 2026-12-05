@@ -4,7 +4,7 @@
 
 namespace {
 // 后台管理服务地址
-const char *kAdminUrl = "http://127.0.0.1:9100/";
+const char *kAdminUrl = "http://121.41.226.20:9100/";
 }
 
 AdminWid::AdminWid(QWidget *parent)

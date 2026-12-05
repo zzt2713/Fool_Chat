@@ -1,6 +1,7 @@
 #include "msg_notice.h"
 #include "ui_msg_notice.h"
 #include "noticeitem.h"
+#include "../core/uitokens.h"
 #include <QScrollBar>
 #include <QEvent>
 #include <QWheelEvent>
@@ -20,7 +21,9 @@ Msg_Notice::Msg_Notice(QWidget *parent)
 
     _emptyLabel = new QLabel("暂无通知", this->viewport());
     _emptyLabel->setAlignment(Qt::AlignCenter);
-    _emptyLabel->setStyleSheet("color: rgba(128, 128, 128, 0.9); font-size: 14px;");
+    _emptyLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 12px;")
+            .arg(UiTokens::qss(UITokens->textSecondary())));
     _emptyLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
     connect(model(), &QAbstractItemModel::rowsInserted, this, [this]() { updateEmptyLabel(); });
     connect(model(), &QAbstractItemModel::rowsRemoved, this, [this]() { updateEmptyLabel(); });

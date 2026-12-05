@@ -1,6 +1,7 @@
 #include "noticeitem.h"
 #include "ui_noticeitem.h"
 #include "pixmaputil.h"
+#include "../core/uitokens.h"
 #include <QFontMetrics>
 
 NoticeItem::NoticeItem(QWidget *parent)
@@ -36,7 +37,8 @@ void NoticeItem::SetInfo(std::shared_ptr<NoticeInfo> info)
     _info = info;
 
     // 等级色点：info 蓝 / warning 橙 / success 绿，标题一眼分级
-    QString plainTitle = QFontMetrics(ui->user_name_lb->font()).elidedText(_info->_title, Qt::ElideRight, 180);
+    const int titleW = qMax(120, ui->user_name_lb->width() - 20);
+    QString plainTitle = QFontMetrics(ui->user_name_lb->font()).elidedText(_info->_title, Qt::ElideRight, titleW);
     QString title = plainTitle;
     if (!_info->_level.isEmpty()) {
         QString dotColor = "#409EFF";
@@ -56,8 +58,9 @@ void NoticeItem::SetInfo(std::shared_ptr<NoticeInfo> info)
         sub += "  " + _info->_author;
     }
     sub += "  " + _info->_content;
-    // 长文本省略号截断，完整内容放悬停提示
-    ui->msg_lb->setText(QFontMetrics(ui->msg_lb->font()).elidedText(sub, Qt::ElideRight, 400));
+    // 按控件实际宽度截断（原来写死 400，宽屏下右边留一大片空白）
+    const int msgW = qMax(120, ui->msg_lb->width());
+    ui->msg_lb->setText(QFontMetrics(ui->msg_lb->font()).elidedText(sub, Qt::ElideRight, msgW));
     ui->msg_lb->setToolTip(_info->_content);
 
     if (_info->_delivered == 1) {
@@ -77,8 +80,10 @@ void NoticeItem::MarkRead()
     }
     _info->_delivered = 1;
     ui->read_lb->hide();
-    ui->user_name_lb->setStyleSheet("color: gray;");
-    ui->msg_lb->setStyleSheet("color: gray;");
+    // 已读状态用 token 的次级文字色，而不是写死 gray（暗色主题下 gray 太亮）
+    const QString muted = UiTokens::qss(UITokens->textMuted());
+    ui->user_name_lb->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
+    ui->msg_lb->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
 }
 
 void NoticeItem::slot_read(QString)

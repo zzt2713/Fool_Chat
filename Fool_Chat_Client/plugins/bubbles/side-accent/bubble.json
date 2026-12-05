@@ -1,0 +1,30 @@
+{
+  "name": "边条气泡",
+  "light": {
+    "other": {
+      "background": "#FFFFFF",
+      "textColor": "#1A1A1A",
+      "radius": 12,
+      "paddingX": 14,
+      "paddingY": 9,
+      "borderWidth": 3,
+      "borderColor": "#4C9BFF",
+      "borderSide": 1,
+      "shadow": { "blur": 4, "offsetY": 1, "color": "rgba(0,0,0,0.06)" }
+    },
+    "self": {
+      "background": "#EEF5FF",
+      "textColor": "#1A1A1A",
+      "radius": 12,
+      "paddingX": 14,
+      "paddingY": 9,
+      "borderWidth": 3,
+      "borderColor": "#4C9BFF",
+      "borderSide": 2
+    }
+  },
+  "dark": {
+    "other": { "background": "#3C3C3C", "textColor": "#FFFFFF" },
+    "self": { "background": "#2A3542", "textColor": "#FFFFFF" }
+  }
+}

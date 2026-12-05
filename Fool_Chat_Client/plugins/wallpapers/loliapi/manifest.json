@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.wallpaper.loliapi",
+  "name": "LoliAPI",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "LoliAPI 提供的随机二次元图片，仅电脑端",
+  "type": "wallpaper",
+  "entry": "source.json",
+  "builtin": true,
+  "defaultEnabled": true,
+  "minAppVersion": "1.0.0"
+}

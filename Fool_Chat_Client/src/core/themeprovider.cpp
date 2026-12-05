@@ -134,16 +134,31 @@ bool ThemeProvider::apply(const PluginManifest& manifest, QString& error)
     }
 
     const QMap<QString, int>& known = colorNameMap();
+    int applied = 0;
+    int skipped = 0;
     for (auto it = light.begin(); it != light.end(); ++it) {
+        // 未知键必须跳过：known.value() 缺失时返回 0，而 0 是合法枚举值，
+        // 直接强转会把 ScrollBarHandle 槽位改成这个颜色，污染整个主题
+        if (!known.contains(it.key())) {
+            ++skipped;
+            continue;
+        }
         eTheme->setThemeColor(ElaThemeType::Light,
                               static_cast<ElaThemeType::ThemeColor>(known.value(it.key())),
                               it.value());
+        ++applied;
     }
     for (auto it = dark.begin(); it != dark.end(); ++it) {
+        if (!known.contains(it.key())) {
+            ++skipped;
+            continue;
+        }
         eTheme->setThemeColor(ElaThemeType::Dark,
                               static_cast<ElaThemeType::ThemeColor>(known.value(it.key())),
                               it.value());
     }
+    LOG_INFO("主题槽位写入：light " + std::to_string(applied) + " 个，跳过未知键 "
+             + std::to_string(skipped) + " 个");
 
     // setThemeColor 只改内部颜色表，不发信号也不重绘；
     // 借 setThemeMode 触发 themeModeChanged，让所有 Ela 控件更新内部配色与 palette

@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.shortcut.quick",
+  "name": "快捷操作",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "常用页面的键盘快捷键：Ctrl+1 聊天、Ctrl+2 通讯录、Ctrl+Shift+D 深色模式",
+  "type": "shortcut",
+  "entry": "shortcuts.json",
+  "minAppVersion": "1.0.0",
+  "defaultEnabled": false
+}

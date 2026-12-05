@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.tool.datetime",
+  "name": "时间查询",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "让 AI 助手能回答当前日期与时间",
+  "type": "lua-tool",
+  "entry": "main.lua",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": false
+}

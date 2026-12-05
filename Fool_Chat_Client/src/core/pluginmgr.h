@@ -38,6 +38,17 @@ public:
     /** 读取某个插件的 manifest 与附加配置文件，失败时 error 填入原因 */
     static bool readManifest(const QString& pluginDir, PluginManifest& out, QString& error);
 
+    /** 记录加载结果，供插件中心展示；error 为空表示加载成功 */
+    void setLoadError(const QString& id, const QString& error);
+
+    /**
+     * 取插件的加载状态：先看本次运行是否加载失败，再看是否需要重启生效
+     * 返回可直接展示的中文描述，空串表示一切正常
+     */
+    QString loadStateText(const PluginManifest& m) const;
+    /** 标记「已启用，需重启生效」，供插件中心展示 */
+    void setPendingRestart(const QString& id, bool pending);
+
 Q_SIGNALS:
     /** 插件列表发生变化（重新扫描后触发，插件中心据此重建卡片） */
     void sigPluginsChanged();

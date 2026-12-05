@@ -1,0 +1,16 @@
+{
+  "title": "GitHub 热门 C++ 仓库",
+  "icon": "CodeBranch",
+  "group": "社交动态",
+  "source": {
+    "type": "http-json",
+    "url": "https://api.github.com/search/repositories?q=language:cpp+stars:>10000&sort=stars&order=desc&per_page=30",
+    "listPath": "items",
+    "fields": {
+      "title": "full_name",
+      "subtitle": "language",
+      "description": "description",
+      "link": "html_url"
+    }
+  }
+}

@@ -25,6 +25,10 @@ private:
     Ui::ApplyFriendItem *ui;
     std::shared_ptr<ApplyInfo> _apply_info;
     bool _added;
+    // 同意按钮样式按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
+    // 胶囊按文字宽算固定尺寸，避免被布局拉成一整块
+    void resizeChip();
 signals:
     void sig_auth_friend(std::shared_ptr<ApplyInfo> apply_info);
 };

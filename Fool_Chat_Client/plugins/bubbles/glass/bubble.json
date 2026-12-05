@@ -1,0 +1,37 @@
+{
+  "name": "玻璃气泡",
+  "light": {
+    "other": {
+      "background": "rgba(255,255,255,0.42)",
+      "textColor": "#1A1A1A",
+      "radius": 14,
+      "paddingX": 13,
+      "paddingY": 9,
+      "borderWidth": 1,
+      "borderColor": "rgba(255,255,255,0.60)",
+      "shadow": { "blur": 6, "offsetY": 2, "color": "rgba(0,0,0,0.08)" }
+    },
+    "self": {
+      "background": "rgba(76,155,255,0.28)",
+      "textColor": "#0B2E5C",
+      "radius": 14,
+      "paddingX": 13,
+      "paddingY": 9,
+      "borderWidth": 1,
+      "borderColor": "rgba(76,155,255,0.45)",
+      "shadow": { "blur": 6, "offsetY": 2, "color": "rgba(76,155,255,0.18)" }
+    }
+  },
+  "dark": {
+    "other": {
+      "background": "rgba(255,255,255,0.08)",
+      "textColor": "#FFFFFF",
+      "borderColor": "rgba(255,255,255,0.14)"
+    },
+    "self": {
+      "background": "rgba(76,155,255,0.22)",
+      "textColor": "#FFFFFF",
+      "borderColor": "rgba(76,155,255,0.38)"
+    }
+  }
+}

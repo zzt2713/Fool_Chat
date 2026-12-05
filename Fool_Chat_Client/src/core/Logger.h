@@ -65,6 +65,10 @@ public:
     // 崩溃捕获：Qt 消息、terminate、致命信号统一落盘（main 启动时调用一次）
     static void installCrashHook();
 
+    // 设置日志目录（绝对路径）。必须在首次 getInstance() 之前调用，
+    // 之后所有日志文件都写到该目录下；不设置时退回相对目录 "log"。
+    static void setLogDirectory(const std::string& dir);
+
     static EndLog endl;
 
 private:

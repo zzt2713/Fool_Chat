@@ -2,6 +2,9 @@
 #include "ElaApplication.h"
 #include "ElaTheme.h"
 #include "core/global.h"
+#include "core/apppaths.h"
+#include "core/localdb.h"
+#include "core/bubblestyle.h"
 #include <QSqlDatabase>
 #include <QLoggingCategory>
 #include <QPalette>
@@ -10,6 +13,11 @@
 #include "core/pluginmgr.h"
 #include "core/themeprovider.h"
 #include "core/luaplugin.h"
+#include "core/luatoolloader.h"
+#include "core/eventhookmgr.h"
+#include "core/messagefilter.h"
+#include "core/notifyrule.h"
+#include "core/stickerplugin.h"
 #include <memory>
 #include <vector>
 
@@ -45,6 +53,15 @@ int main(int argc, char *argv[])
 {
 
     QApplication a(argc, argv);
+    // 组织名/应用名决定 AppData 目录（%APPDATA%/FoolChat），必须早于 AppPaths 使用
+    QCoreApplication::setOrganizationName(QStringLiteral("FoolChat"));
+    QCoreApplication::setApplicationName(QStringLiteral("FoolChat"));
+    // 用户数据（设置/账号/日志/壁纸/封面）统一放系统数据目录，并迁移旧版本残留
+    AppPaths::initialize();
+    // 本地库（歌单等）：首次打开会建表并迁移旧 music_player.db
+    LocalDB::instance()->open();
+    // 日志目录必须早于首次写日志设置，否则会落在 exe 目录
+    Logger::setLogDirectory(AppPaths::logDir().toStdString());
     // 日志崩溃捕获：Qt 消息/未捕获异常/致命信号统一写入 log/
     Logger::installCrashHook();
     // Qt 自身的 info 噪音（多媒体后端、字体 OpenType 等）不落日志，只保留警告及以上；
@@ -53,6 +70,14 @@ int main(int argc, char *argv[])
 
     // ELA初始化
     eApp->init();
+
+    // 恢复用户上次选的主题。必须在 eApp->init() 之后：
+    // init() 内部会调 syncSystemTheme()，把主题强制设成系统当前模式。
+    {
+        QSettings ui(AppPaths::uiSettingsFile(), QSettings::IniFormat);
+        const int saved = ui.value("theme", 0).toInt();
+        eTheme->setThemeMode(saved == 0 ? ElaThemeType::Light : ElaThemeType::Dark);
+    }
 
     // 抓取内置配色作为基准，必须早于任何主题插件应用
     ThemeProvider::captureDefaults();
@@ -71,27 +96,21 @@ int main(int argc, char *argv[])
         }
     }
 
-    // 加载脚本插件：LuaPlugin 生命周期跟随进程，注册后的工具常驻 AI 工具表
-    static std::vector<std::unique_ptr<LuaPlugin>> g_luaPlugins;
-    for (const PluginManifest& m : pluginMgr->plugins()) {
-        if (m.type != PluginType::LuaTool || !m.enabled) {
-            continue;
-        }
-        auto plugin = std::make_unique<LuaPlugin>(m);
-        QString err;
-        if (!plugin->load(err)) {
-            LOG_WARN("Lua 插件加载失败：" + err.toStdString());
-            continue;
-        }
-        AiTool tool;
-        tool.name = plugin->toolName();
-        tool.description = plugin->toolDescription();
-        tool.parameters = plugin->toolParameters();
-        LuaPlugin* raw = plugin.get();
-        tool.handler = [raw](const QJsonObject& args) { return raw->invoke(args); };
-        AiMgr::GetInstance()->registerTool(tool);
-        g_luaPlugins.push_back(std::move(plugin));
-    }
+    // 加载脚本插件：加载失败的原因会写回 PluginMgr，插件中心据此在卡片上提示
+    LuaToolLoader::loadOnStartup();
+    // 事件钩子插件：脚本在 onAppStart 等钩子里响应应用事件
+    EventHookMgr::reload();
+    // widget 插件不在这里加载：导航项归 C_Window 管，
+    // 它在 initNav() 里调 addWidgetPluginPages() 统一创建与注册
+
+    // 加载消息过滤插件（Lua 脚本可拦截或改写收到的消息）
+    MessageFilterMgr::reload();
+    // 加载通知规则插件（免打扰时段与关键词白名单）
+    NotifyRuleMgr::reload();
+    // 加载表情包插件
+    StickerPluginMgr::reload();
+    // 加载气泡样式插件（扫描并解析各插件的 bubble.json）
+    BubbleStyleMgr::instance()->reload();
 
     // 加载QSS样式
     QFile qss(":/style/stylesheet.qss");

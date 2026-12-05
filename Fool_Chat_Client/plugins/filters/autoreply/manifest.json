@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.filter.autoreply",
+  "name": "消息过滤器示例",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "演示消息过滤：自动回复问候语、屏蔽广告关键词、替换敏感词",
+  "type": "message-filter",
+  "entry": "main.lua",
+  "minAppVersion": "1.0.0",
+  "defaultEnabled": false
+}

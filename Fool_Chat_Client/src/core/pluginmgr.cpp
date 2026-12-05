@@ -1,9 +1,12 @@
 #include "pluginmgr.h"
+#include "imagesource.h"
+#include "apppaths.h"
 #include "Logger.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -73,7 +76,8 @@ QString enabledKey(const QString& id)
 
 QString PluginMgr::pluginRoot()
 {
-    return QCoreApplication::applicationDirPath() + QStringLiteral("/plugins");
+    // 走 AppPaths：paths.ini 里可配自定义插件目录，默认仍是 <exe>/plugins
+    return AppPaths::pluginsDir();
 }
 
 bool PluginMgr::readManifest(const QString& pluginDir, PluginManifest& out, QString& error)
@@ -90,19 +94,46 @@ bool PluginMgr::readManifest(const QString& pluginDir, PluginManifest& out, QStr
     m.version = obj.value(QLatin1String("version")).toString();
     m.author = obj.value(QLatin1String("author")).toString();
     m.description = obj.value(QLatin1String("description")).toString();
+    m.homepage = obj.value(QLatin1String("homepage")).toString();
     m.type = obj.value(QLatin1String("type")).toString();
     m.entry = obj.value(QLatin1String("entry")).toString();
+    m.icon = obj.value(QLatin1String("icon")).toString();
     m.minAppVersion = obj.value(QLatin1String("minAppVersion")).toString();
     m.builtin = obj.value(QLatin1String("builtin")).toBool(false);
     m.defaultEnabled = obj.value(QLatin1String("defaultEnabled")).toBool(false);
     m.dirPath = pluginDir;
+    m.mount = obj.value(QLatin1String("mount")).toString();
+    m.navTitle = obj.value(QLatin1String("navTitle")).toString();
+    m.navIcon = obj.value(QLatin1String("navIcon")).toString();
+    m.navGroup = obj.value(QLatin1String("navGroup")).toString();
+
+    // 权限声明：未知权限名只记日志，不影响插件加载（插件可信，靠插件中心展示提醒用户）
+    const QJsonArray perms = obj.value(QLatin1String("permissions")).toArray();
+    const QStringList known = {
+        PluginPermission::Friends, PluginPermission::Chat, PluginPermission::Send,
+        PluginPermission::Db, PluginPermission::Http, PluginPermission::Toast};
+    for (const QJsonValue& v : perms) {
+        const QString p = v.toString().trimmed();
+        if (p.isEmpty()) {
+            continue;
+        }
+        if (!known.contains(p)) {
+            LOG_WARN("插件 " + m.id.toStdString() + " 声明了未知权限：" + p.toStdString());
+            continue;
+        }
+        m.permissions << p;
+    }
 
     if (m.id.isEmpty() || m.name.isEmpty() || m.type.isEmpty()) {
         error = QStringLiteral("%1 缺少必填字段 id/name/type").arg(manifestPath);
         return false;
     }
     if (m.type != PluginType::Theme && m.type != PluginType::LuaTool
-        && m.type != PluginType::Wallpaper && m.type != PluginType::Page) {
+        && m.type != PluginType::Wallpaper && m.type != PluginType::Page
+        && m.type != PluginType::MessageFilter && m.type != PluginType::Shortcut
+        && m.type != PluginType::NotifyRule && m.type != PluginType::Sticker
+        && m.type != PluginType::PageData && m.type != PluginType::BubbleStyle
+        && m.type != PluginType::EventHook && m.type != PluginType::Widget) {
         error = QStringLiteral("%1 的 type 不支持：%2").arg(manifestPath, m.type);
         return false;
     }
@@ -112,8 +143,19 @@ bool PluginMgr::readManifest(const QString& pluginDir, PluginManifest& out, QStr
         return false;
     }
     // 主题之外的插件必须声明入口文件
-    if ((m.type == PluginType::LuaTool || m.type == PluginType::Wallpaper) && m.entry.isEmpty()) {
+    if ((m.type == PluginType::LuaTool || m.type == PluginType::Wallpaper
+         || m.type == PluginType::MessageFilter || m.type == PluginType::Shortcut
+         || m.type == PluginType::NotifyRule || m.type == PluginType::PageData
+         || m.type == PluginType::BubbleStyle || m.type == PluginType::EventHook
+         || m.type == PluginType::Widget)
+        && m.entry.isEmpty()) {
         error = QStringLiteral("%1 缺少 entry").arg(manifestPath);
+        return false;
+    }
+
+    // widget 插件必须有挂载点，否则不知道往哪放
+    if (m.type == PluginType::Widget && m.mount.isEmpty()) {
+        error = QStringLiteral("%1 是 widget 插件但缺少 mount").arg(manifestPath);
         return false;
     }
 
@@ -157,6 +199,7 @@ void PluginMgr::scan()
     }
 
     loadEnabledState();
+    ImageSources::invalidateCache();
     LOG_INFO("插件扫描完成，共 " + std::to_string(_plugins.size()) + " 个");
     emit sigPluginsChanged();
 }
@@ -173,43 +216,75 @@ const PluginManifest* PluginMgr::find(const QString& id) const
 
 void PluginMgr::setEnabled(const QString& id, bool enabled)
 {
-    LOG_INFO("[plugin] setEnabled id=" + id.toStdString()
-             + " value=" + (enabled ? "1" : "0"));
     for (PluginManifest& m : _plugins) {
         if (m.id == id) {
             m.enabled = enabled;
-            QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/ui_settings.ini"),
-                               QSettings::IniFormat);
+            QSettings settings(AppPaths::uiSettingsFile(), QSettings::IniFormat);
             settings.setValue(enabledKey(id), enabled);
             settings.sync();
-            LOG_INFO("[plugin] written key=" + enabledKey(id).toStdString());
-            // 只通知启用状态变化，避免触发插件中心重建卡片造成递归
-            emit sigPluginEnabledChanged(id);
+            // 壁纸源列表依赖启用状态，先让缓存失效再通知界面
+            ImageSources::invalidateCache();
+            // 延迟发信号：调用方（插件中心）会在信号回调里重建卡片并销毁发送者，
+            // 同步 emit 会导致按钮在自己销毁栈上被销毁而崩溃
+            QMetaObject::invokeMethod(this, [this, id]() {
+                emit sigPluginEnabledChanged(id);
+            }, Qt::QueuedConnection);
             return;
         }
     }
-    LOG_WARN("[plugin] setEnabled id not found: " + id.toStdString());
+}
+
+void PluginMgr::setLoadError(const QString& id, const QString& error)
+{
+    for (PluginManifest& m : _plugins) {
+        if (m.id == id) {
+            m.loadError = error;
+            // 加载结果不是持久化状态，插件中心已建好卡片，这里只更新数据不做重建
+            return;
+        }
+    }
+}
+
+QString PluginMgr::loadStateText(const PluginManifest& m) const
+{
+    if (!m.enabled) {
+        return {};
+    }
+    if (!m.loadError.isEmpty()) {
+        return QStringLiteral("加载失败：%1").arg(m.loadError);
+    }
+    if (m.pendingRestart) {
+        return QStringLiteral("已启用，重启后生效");
+    }
+    return {};
+}
+
+void PluginMgr::setPendingRestart(const QString& id, bool pending)
+{
+    for (PluginManifest& m : _plugins) {
+        if (m.id == id) {
+            m.pendingRestart = pending;
+            return;
+        }
+    }
 }
 
 QString PluginMgr::activeThemeId() const
 {
-    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/ui_settings.ini"),
-                       QSettings::IniFormat);
+    QSettings settings(AppPaths::uiSettingsFile(), QSettings::IniFormat);
     return settings.value(QStringLiteral("plugins/activeTheme")).toString();
 }
 
 void PluginMgr::setActiveThemeId(const QString& id)
 {
-    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/ui_settings.ini"),
-                       QSettings::IniFormat);
+    QSettings settings(AppPaths::uiSettingsFile(), QSettings::IniFormat);
     settings.setValue(QStringLiteral("plugins/activeTheme"), id);
     settings.sync();
 }
 
 void PluginMgr::loadEnabledState()
 {
-    QSettings settings(QCoreApplication::applicationDirPath() + QStringLiteral("/ui_settings.ini"),
-                       QSettings::IniFormat);
+    QSettings settings(AppPaths::uiSettingsFile(), QSettings::IniFormat);
     for (PluginManifest& m : _plugins) {
         // 无记录时采用插件声明的默认值，内置壁纸源因此首次启动即启用
         m.enabled = settings.value(enabledKey(m.id), m.defaultEnabled).toBool();

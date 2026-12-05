@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.pagedata.github",
+  "name": "GitHub 热门 C++ 仓库",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "示例数据页插件：只提供 JSON 描述，由宿主渲染成列表，不执行任何插件代码",
+  "type": "page-data",
+  "entry": "page.json",
+  "builtin": true,
+  "defaultEnabled": false,
+  "minAppVersion": "1.0.0"
+}

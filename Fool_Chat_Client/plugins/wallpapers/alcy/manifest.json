@@ -1,0 +1,12 @@
+{
+  "id": "com.foolchat.wallpaper.alcy",
+  "name": "Alcy",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "Alcy 图集，涵盖壁纸、萌系、初音、原神等多类题材",
+  "type": "wallpaper",
+  "entry": "source.json",
+  "builtin": true,
+  "defaultEnabled": true,
+  "minAppVersion": "1.0.0"
+}

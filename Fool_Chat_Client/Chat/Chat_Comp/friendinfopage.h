@@ -25,6 +25,8 @@ private slots:
 private:
     Ui::FriendInfoPage *ui;
     std::shared_ptr<UserInfo> _user_info;
+    // 卡片/分割线/操作按钮样式按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
 signals:
     void sig_jump_chat_item(std::shared_ptr<UserInfo> si);
 };

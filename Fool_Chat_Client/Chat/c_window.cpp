@@ -1,11 +1,14 @@
 #include "c_window.h"
 #include <QHBoxLayout>
+#include "../core/apppaths.h"
 #include <QVBoxLayout>
+#include <QMetaEnum>
 #include <QMetaType>
 #include <QLineEdit>
 #include <memory>
 
 #include "ElaDef.h"
+#include "ElaTheme.h"
 #include "ElaContentDialog.h"
 #include "ElaText.h"
 #include "ElaMenu.h"
@@ -14,6 +17,9 @@
 #include "Chat_Comp/callui.h"
 #include "ElaStatusBar.h"
 #include "About_Page/about_page.h"
+#include "Blog_Page/blog_page.h"
+#include "../src/core/pagedataplugin.h"
+#include "Blog_Page/genericlistpage.h"
 // 后台管理页（WebEngine 内嵌）在 Linux 构建中移除
 #include "../src/core/global.h"
 #include "../src/widgets/msgtip.h"
@@ -22,11 +28,21 @@
 #include "../src/core/tcpmgr.h"
 #include "../src/core/aimgr.h"
 #include "../src/core/pluginmgr.h"
+#include "../src/core/pluginapibridge.h"
+#include "../src/core/eventhookmgr.h"
+#include "../src/core/widgetpluginmgr.h"
+#include <QPointer>
+#include <QQuickWidget>
+#include "../src/core/Logger.h"
+#include "../src/core/notifyrule.h"
+#include "../src/core/shortcutplugin.h"
+#include "../src/core/stickerplugin.h"
 #include <QApplication>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QSystemTrayIcon>
 #include <QMenu>
+#include <QTimer>
 #include <QPainter>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -35,6 +51,51 @@
 #include <QSqlQuery>
 #include <QDir>
 #include <QSettings>
+
+namespace {
+/**
+ * 把插件里写的图标名转成 ElaIconType
+ * 只开放一组常用图标，未知名称退回默认，避免插件引用不存在的枚举
+ */
+ElaIconType::IconName iconFromName(const QString& name)
+{
+    if (name.isEmpty()) {
+        return ElaIconType::Globe;
+    }
+
+    // 先查别名表：早期只开放这几个，旧插件文档与内置插件里用的名字保持不变。
+    // 其中 Table / Chart 是别名——Ela 里真实枚举名是 TableCells / ChartSimple。
+    static const QMap<QString, ElaIconType::IconName> aliases = {
+        {"Table", ElaIconType::TableCells},
+        {"Chart", ElaIconType::ChartSimple},
+    };
+    const auto alias = aliases.constFind(name);
+    if (alias != aliases.cend()) {
+        return alias.value();
+    }
+
+    // 再查 Ela 注册的枚举：3281 个图标全可用。
+    // IconName 在 ElaDef.h 里注册过 Q_ENUM_CREATE，可以用 QMetaEnum 按名字反查。
+    static const QMetaEnum meta = QMetaEnum::fromType<ElaIconType::IconName>();
+    bool exact = false;
+    const int exactValue = meta.keyToValue(name.toUtf8().constData(), &exact);
+    if (exact) {
+        return static_cast<ElaIconType::IconName>(exactValue);
+    }
+
+    // 大小写不敏感兜底：插件作者常写 cloud / camera 这种小写
+    for (int i = 0; i < meta.keyCount(); ++i) {
+        const char* key = meta.key(i);
+        if (key != nullptr && name.compare(QString::fromLatin1(key), Qt::CaseInsensitive) == 0) {
+            return static_cast<ElaIconType::IconName>(meta.value(i));
+        }
+    }
+
+    // 都没命中才退回地球，并在日志里提示正确写法便于排查
+    LOG_WARN("插件图标名无法识别，已退回 Globe：" + name.toStdString());
+    return ElaIconType::Globe;
+}
+} // namespace
 
 C_Window::C_Window(QWidget *parent):ElaWindow(parent),_contactMsg(0)
 {
@@ -173,7 +234,8 @@ C_Window::C_Window(QWidget *parent):ElaWindow(parent),_contactMsg(0)
 
 C_Window::~C_Window()
 {
-
+    // 窗口销毁后回调里的聊天页已失效，先摘掉插件通道再删子控件
+    PluginApiBridge::instance()->setChatAccessors(nullptr, nullptr);
 }
 
 void C_Window::initStatus()
@@ -277,6 +339,12 @@ void C_Window::initWindow()
     resize(1200, 680);          // 默认尺寸
     setNavigationBarWidth(225); //导航栏宽度
     setWindowIcon(QIcon(":/icons/image.png"));    //窗口icon
+    // 中央堆栈是否透明必须跟随「窗口效果」设置：
+    // 普通模式要它画实色底（否则壁纸会从页面透出来、整个窗口变半透明）；
+    // 壁纸模式才关掉它，让窗口图透上来。
+    QSettings uiSettings(AppPaths::uiSettingsFile(),
+                         QSettings::IniFormat);
+    setIsCentralStackedWidgetTransparent(uiSettings.value("paintMode", 0).toInt() != 0);
 }
 
 void C_Window::initContent()
@@ -344,11 +412,18 @@ void C_Window::initNav()
     QString chatKey,starKey,aboutKey;
     _contactDialog = new ContactDialog(this);
     _chatDialog = new ChatDialog(this);
+    // 插件 app.getCurrentChat / sendMessage 的数据通道：跟随聊天页生命周期
+    PluginApiBridge::instance()->setChatAccessors(
+        [this]() { return _chatDialog ? _chatDialog->currentChatUid() : 0; },
+        [this](int uid, const QString& text) {
+            return _chatDialog != nullptr && _chatDialog->sendTextToFriend(uid, text);
+        });
     _noticePage = new NoticePage(this);
     _dynamicPage = new Dynamic_Page(this);
-    // 冷门页懒加载：音乐盒/编辑器先占位，首次点击导航再构建，缩短首开时间
+    // 冷门页懒加载：音乐盒/编辑器/博客先占位，首次点击导航再构建，缩短首开时间
     QWidget* musicHolder = new QWidget(this);
     QWidget* editorHolder = new QWidget(this);
+    QWidget* blogHolder = new QWidget(this);
 
     // 连接通讯录跳转聊天信号
     connect(_contactDialog, &ContactDialog::sig_jump_chat_item,
@@ -368,57 +443,255 @@ void C_Window::initNav()
         const PluginManifest* m = PluginMgr::GetInstance()->find(id);
         return m != nullptr && m->enabled;
     };
-    if (pagePluginEnabled(QStringLiteral("com.foolchat.page.editor"))) {
-        addPageNode("代码编辑器(娱乐)", editorHolder, starKey, ElaIconType::Code);
+    // page 插件与 page-data 插件归到「插件」分组，和内置功能页分开。
+    // 例外：音乐盒语义上属于社交动态里的内容消费，仍留在原分组。
+    const bool hasEditor = pagePluginEnabled(QStringLiteral("com.foolchat.page.editor"));
+    const bool hasMusic = pagePluginEnabled(QStringLiteral("com.foolchat.page.music"));
+    const bool hasBlog = pagePluginEnabled(QStringLiteral("com.foolchat.page.blog"));
+    const QVector<PageDataDesc> dataPageDescs = PageDataPlugins::all();
+    const bool hasAnyPluginPage = hasEditor || hasBlog || !dataPageDescs.isEmpty();
+
+    if (hasAnyPluginPage) {
+        ensurePluginGroup();
+    }
+    if (hasEditor) {
+        addPageNode("代码编辑器(娱乐)", editorHolder, _pluginGroupKey, ElaIconType::Code);
         _editorHolder = editorHolder;
         _editorNodeKey = editorHolder->property("ElaPageKey").toString();
     }
-    if (pagePluginEnabled(QStringLiteral("com.foolchat.page.music"))) {
+    if (hasMusic) {
         addPageNode("音乐盒", musicHolder, starKey, ElaIconType::Music);
         _musicHolder = musicHolder;
         _musicNodeKey = musicHolder->property("ElaPageKey").toString();
     }
+    if (hasBlog) {
+        addPageNode("博客文章", blogHolder, _pluginGroupKey, ElaIconType::Globe);
+        _blogHolder = blogHolder;
+        _blogNodeKey = blogHolder->property("ElaPageKey").toString();
+    }
+
+    // 数据页插件：插件给 JSON 描述，宿主渲染成通用列表页
+    for (const PageDataDesc& desc : dataPageDescs) {
+        auto* holder = new QWidget(this);
+        addPageNode(desc.title, holder, _pluginGroupKey, iconFromName(desc.icon));
+        _dataPageHolders.insert(desc.pluginId, holder);
+    }
+
+    // widget 插件（nav-page）：插件用 QML 画完整页面
+    addWidgetPluginPages();
+
     addPageNode("心情树洞", _dynamicPage, starKey, ElaIconType::Star);
 
     // 页面插件启用状态变化时即时增删导航项
+    // 延迟执行：信号可能来自插件中心按钮的 clicked 栈，同栈改导航会与卡片重建冲突
     connect(PluginMgr::GetInstance().get(), &PluginMgr::sigPluginEnabledChanged,
-            this, [this, starKey, editorHolder, musicHolder](const QString& id) {
-        const bool enabled = PluginMgr::GetInstance()->find(id)->enabled;
+            this, [this, starKey, editorHolder, musicHolder, blogHolder](const QString& changedId) {
+        QMetaObject::invokeMethod(this, [this, starKey, editorHolder, musicHolder, blogHolder, changedId]() {
+        const PluginManifest* m = PluginMgr::GetInstance()->find(changedId);
+        if (m == nullptr) {
+            return;
+        }
+        const bool enabled = m->enabled;
+        const QString id = changedId;
+
+        // 只在页面插件变更时处理；先切走当前页再删除节点，避免 Ela 访问已移除页
         if (id == QLatin1String("com.foolchat.page.editor")) {
             if (enabled && _editorNodeKey.isEmpty()) {
-                addPageNode("代码编辑器(娱乐)", editorHolder, starKey, ElaIconType::Code);
-                _editorNodeKey = editorHolder->property("ElaPageKey").toString();
-                _editorHolder = editorHolder;
+                ensurePluginGroup();
+                const auto result = addPageNode("代码编辑器(娱乐)", editorHolder, _pluginGroupKey, ElaIconType::Code);
+                if (result == ElaNavigationType::Success) {
+                    _editorNodeKey = editorHolder->property("ElaPageKey").toString();
+                    _editorHolder = editorHolder;
+                }
             } else if (!enabled && !_editorNodeKey.isEmpty()) {
-                removeNavigationNode(_editorNodeKey);
+                // 若当前停在该页，先切到聊天页再移除
+                if (getCurrentNavigationPageKey() == _editorNodeKey) {
+                    navigation(_chatDialog->property("ElaPageKey").toString());
+                }
+                if (!_editorNodeKey.isEmpty()) {
+                    removeNavigationNode(_editorNodeKey);
+                }
                 _editorNodeKey.clear();
             }
         } else if (id == QLatin1String("com.foolchat.page.music")) {
             if (enabled && _musicNodeKey.isEmpty()) {
-                addPageNode("音乐盒", musicHolder, starKey, ElaIconType::Music);
-                _musicNodeKey = musicHolder->property("ElaPageKey").toString();
-                _musicHolder = musicHolder;
+                const auto result = addPageNode("音乐盒", musicHolder, starKey, ElaIconType::Music);
+                if (result == ElaNavigationType::Success) {
+                    _musicNodeKey = musicHolder->property("ElaPageKey").toString();
+                    _musicHolder = musicHolder;
+                }
             } else if (!enabled && !_musicNodeKey.isEmpty()) {
-                removeNavigationNode(_musicNodeKey);
+                if (getCurrentNavigationPageKey() == _musicNodeKey) {
+                    navigation(_chatDialog->property("ElaPageKey").toString());
+                }
+                if (!_musicNodeKey.isEmpty()) {
+                    removeNavigationNode(_musicNodeKey);
+                }
                 _musicNodeKey.clear();
             }
+        } else if (id == QLatin1String("com.foolchat.page.blog")) {
+            if (enabled && _blogNodeKey.isEmpty()) {
+                ensurePluginGroup();
+                const auto result = addPageNode("博客文章", blogHolder, _pluginGroupKey, ElaIconType::Globe);
+                if (result == ElaNavigationType::Success) {
+                    _blogNodeKey = blogHolder->property("ElaPageKey").toString();
+                    _blogHolder = blogHolder;
+                }
+            } else if (!enabled && !_blogNodeKey.isEmpty()) {
+                if (getCurrentNavigationPageKey() == _blogNodeKey) {
+                    navigation(_chatDialog->property("ElaPageKey").toString());
+                }
+                if (!_blogNodeKey.isEmpty()) {
+                    removeNavigationNode(_blogNodeKey);
+                }
+                _blogNodeKey.clear();
+            }
+        } else if (m->type == PluginType::PageData) {
+            // 数据页插件：按需创建/移除导航项，并重建页面
+            if (enabled && !_dataPageHolders.contains(id)) {
+                PageDataDesc desc;
+                QString error;
+                if (!PageDataPlugins::readDesc(*m, desc, error)) {
+                    LOG_WARN("数据页插件描述无效：" + error.toStdString());
+                    return;
+                }
+                ensurePluginGroup();
+                auto* holder = new QWidget(this);
+                const auto result = addPageNode(desc.title, holder, _pluginGroupKey,
+                                                iconFromName(desc.icon));
+                if (result == ElaNavigationType::Success) {
+                    _dataPageHolders.insert(id, holder);
+                } else {
+                    holder->deleteLater();
+                }
+            } else if (!enabled && _dataPageHolders.contains(id)) {
+                QWidget* holder = _dataPageHolders.take(id);
+                const QString nodeKey = holder->property("ElaPageKey").toString();
+                // 若当前停在该页，先切到聊天页再移除
+                if (!nodeKey.isEmpty() && getCurrentNavigationPageKey() == nodeKey) {
+                    navigation(_chatDialog->property("ElaPageKey").toString());
+                }
+                if (!nodeKey.isEmpty()) {
+                    removeNavigationNode(nodeKey);
+                }
+                // 已构建的页面实例一并丢弃，重新启用时重新拉数据
+                if (QWidget* page = _dataPages.take(id)) {
+                    page->deleteLater();
+                }
+                holder->deleteLater();
+            }
+        } else if (m->type == PluginType::Widget) {
+            // 整表重建：移除 → 销毁 → 重建 → 重新注册。
+            // 再推迟一轮：外层 QueuedConnection 只保证离开按钮的点击栈，
+            // Ela 的导航模型内部还有一次异步布局，连着两次重建会读到
+            // 尚未稳定的 node 表并段错误。
+            QTimer::singleShot(50, this, [this]() { addWidgetPluginPages(); });
         }
+
+        // 任一插件页被停用后，「插件」组可能已经空了，这里统一收尾
+        cleanupPluginGroupIfEmpty();
+        }, Qt::QueuedConnection);
     });
 
     // 首次导航到冷门页时构建真实页面
+    // 构建动作延后到本次点击处理结束之后：页面构造含同步 IO/解码，留在信号栈里会拖住 Ela 的切页动画
     connect(this, &ElaWindow::navigationNodeClicked, this,
-            [this, musicHolder, editorHolder](ElaNavigationType::NavigationNodeType, QString nodeKey) {
+            [this, musicHolder, editorHolder, blogHolder](ElaNavigationType::NavigationNodeType, QString nodeKey) {
         if (_musicPage == nullptr && nodeKey == musicHolder->property("ElaPageKey").toString()) {
-            _musicPage = new MusicPage(musicHolder);
-            auto* lay = new QVBoxLayout(musicHolder);
-            lay->setContentsMargins(0, 0, 0, 0);
-            lay->addWidget(_musicPage);
+            QTimer::singleShot(0, this, [this, musicHolder]() {
+                if (_musicPage != nullptr || !_musicHolder) {
+                    return;
+                }
+                _musicPage = new MusicPage(musicHolder);
+                auto* lay = new QVBoxLayout(musicHolder);
+                lay->setContentsMargins(0, 0, 0, 0);
+                lay->addWidget(_musicPage);
+            });
         }
         if (_editorPage == nullptr && nodeKey == editorHolder->property("ElaPageKey").toString()) {
-            _editorPage = new EditorPage(editorHolder);
-            auto* lay = new QVBoxLayout(editorHolder);
+            QTimer::singleShot(0, this, [this, editorHolder]() {
+                if (_editorPage != nullptr || !_editorHolder) {
+                    return;
+                }
+                _editorPage = new EditorPage(editorHolder);
+                auto* lay = new QVBoxLayout(editorHolder);
+                lay->setContentsMargins(0, 0, 0, 0);
+                lay->addWidget(_editorPage);
+            });
+        }
+        if (_blogPage == nullptr && nodeKey == blogHolder->property("ElaPageKey").toString()) {
+            QTimer::singleShot(0, this, [this, blogHolder]() {
+                if (_blogPage != nullptr || !_blogHolder) {
+                    return;
+                }
+                _blogPage = new BlogPage(blogHolder);
+                auto* lay = new QVBoxLayout(blogHolder);
+                lay->setContentsMargins(0, 0, 0, 0);
+                lay->addWidget(_blogPage);
+            });
+        }
+
+        // widget 插件：首次点开时才创建 QQuickWidget。
+        // 提前创建会抢在 ElaWindow 之前固化 HWND，导致窗口效果失效。
+        for (auto it = _widgetPages.cbegin(); it != _widgetPages.cend(); ++it) {
+            if (nodeKey != it.value() || _widgetLoaded.contains(it.key())) {
+                continue;
+            }
+            const PluginManifest* m = PluginMgr::GetInstance()->find(it.key());
+            if (m == nullptr) {
+                continue;
+            }
+            QWidget* holder = nullptr;
+            for (WidgetPluginMgr::Entry& e :
+                 WidgetPluginMgr::instance()->entries()) {
+                if (e.pluginId == it.key()) {
+                    holder = e.holder;
+                    break;
+                }
+            }
+            if (holder == nullptr) {
+                continue;
+            }
+            // 用 QPointer 防止 holder 在这 0ms 窗口内被销毁（插件被快速停用时会发生）
+            QPointer<QWidget> holderGuard(holder);
+            QTimer::singleShot(0, this, [this, holderGuard, m, pluginId = it.key()]() {
+                if (_widgetLoaded.contains(pluginId) || holderGuard.isNull()) {
+                    return;
+                }
+                QWidget* holder = holderGuard.data();
+                QString error;
+                QQuickWidget* quick = WidgetPluginMgr::createQuickWidget(*m, error);
+                if (quick == nullptr) {
+                    LOG_WARN("widget 插件加载失败：" + pluginId.toStdString() + " → "
+                             + error.toStdString());
+                    PluginMgr::GetInstance()->setLoadError(pluginId, error);
+                    return;
+                }
+                auto* lay = new QVBoxLayout(holder);
+                lay->setContentsMargins(0, 0, 0, 0);
+                lay->addWidget(quick);
+                _widgetLoaded.insert(pluginId);
+            });
+        }
+
+        // 数据页插件：首次点击时才创建页面并拉数据
+        for (auto it = _dataPageHolders.cbegin(); it != _dataPageHolders.cend(); ++it) {
+            QWidget* holder = it.value();
+            if (holder == nullptr || _dataPages.contains(it.key())
+                || nodeKey != holder->property("ElaPageKey").toString()) {
+                continue;
+            }
+            PageDataDesc desc;
+            QString error;
+            const PluginManifest* m = PluginMgr::GetInstance()->find(it.key());
+            if (m == nullptr || !PageDataPlugins::readDesc(*m, desc, error)) {
+                continue;
+            }
+            auto* page = new GenericListPage(desc, holder);
+            auto* lay = new QVBoxLayout(holder);
             lay->setContentsMargins(0, 0, 0, 0);
-            lay->addWidget(_editorPage);
+            lay->addWidget(page);
+            _dataPages.insert(it.key(), page);
         }
     });
     QString aboutPageKey;
@@ -428,6 +701,34 @@ void C_Window::initNav()
     QString pluginKey;
     _pluginPage = new PluginPage(this);
     addFooterNode("插件中心", _pluginPage, pluginKey, 0, ElaIconType::PuzzlePiece);
+
+    // widget 插件：sidebar 挂载点，作为页脚导航项排在「设置」之前。
+    // Ela 没有提供往导航栏底部塞任意控件的接口，页脚节点是最接近的落点。
+    for (WidgetPluginMgr::Entry& e : WidgetPluginMgr::instance()->entries()) {
+        if (e.mount != WidgetMount::Sidebar) {
+            continue;
+        }
+        const PluginManifest* m = PluginMgr::GetInstance()->find(e.pluginId);
+        if (m == nullptr) {
+            continue;
+        }
+        QString error;
+        QQuickWidget* quick = WidgetPluginMgr::createQuickWidget(*m, error);
+        if (quick == nullptr) {
+            LOG_WARN("sidebar 插件加载失败：" + e.pluginId.toStdString() + " → "
+                     + error.toStdString());
+            PluginMgr::GetInstance()->setLoadError(e.pluginId, error);
+            continue;
+        }
+        auto* holder = new QWidget(this);
+        auto* lay = new QVBoxLayout(holder);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->addWidget(quick);
+        e.holder = holder;
+        QString sidebarKey;
+        addFooterNode(e.title, holder, sidebarKey, 0, iconFromName(e.icon));
+        e.nodeKey = sidebarKey;
+    }
 
     QString settingKey;
     _settingPage = new F_Setting(this);
@@ -455,9 +756,12 @@ void C_Window::initNav()
         }
     });
 
-    // 展开导航
+    // 展开导航（含「插件」组：否则新装的插件页要手动点开才看得到）
     expandNavigationNode(chatKey);
     expandNavigationNode(starKey);
+    if (!_pluginGroupKey.isEmpty()) {
+        expandNavigationNode(_pluginGroupKey);
+    }
 
     connect(_noticePage,&NoticePage::sig_num_msg,this,&C_Window::Slot_Set_Msg_Num);
 
@@ -499,6 +803,255 @@ void C_Window::initNav()
     _aiPageMap.insert("setting", settingKey);
     _aiPageMap.insert("settings", settingKey);
     _aiPageMap.insert("about", _aboutPage->property("ElaPageKey").toString());
+
+    // 安装快捷键插件：按键触发复用 AI 的动作通道
+    _shortcutMgr = new ShortcutPluginMgr(this);
+    connect(_shortcutMgr, &ShortcutPluginMgr::sigAction,
+            this, &C_Window::slot_window_op, Qt::DirectConnection);
+    _shortcutMgr->install(this);
+
+    // 插件启停后重装快捷键、重读通知规则
+    connect(PluginMgr::GetInstance().get(), &PluginMgr::sigPluginEnabledChanged,
+            this, [this](const QString&) {
+        _shortcutMgr->install(this);
+        NotifyRuleMgr::reload();
+        StickerPluginMgr::reload();
+    });
+
+    // 插件目录重新扫描后重建 widget 页面（scan() 会清空插件列表，旧页面必须重建）
+    connect(PluginMgr::GetInstance().get(), &PluginMgr::sigPluginsChanged,
+            this, [this, starKey]() {
+        // 同样不要预清 _widgetPages / _widgetLoaded：
+        // addWidgetPluginPages 的移除回调需要它们才能找回 ownerId，
+        // 并顺带执行 _widgetLoaded.remove()，清早了就漏删。
+        addWidgetPluginPages();
+    });
+
+    initEventHooks();
+}
+
+// 所有插件页面共用一个「插件」分组。首次需要时创建，返回组 key。
+//
+// 分组一旦建成就常驻不删：Ela 的 removeNode 对 category 节点会连带删子页，
+// 但内部 _compactMenuMap / _suggestDataList 的清理不完整，反复建删后
+// addPageNode 里 getNavigationNode() 会返回空指针并段错误。
+// 留一个空分组标题对用户无害，比崩溃好。
+QString C_Window::ensurePluginGroup()
+{
+    if (_pluginGroupKey.isEmpty()) {
+        addExpanderNode(QStringLiteral("插件"), _pluginGroupKey, ElaIconType::PuzzlePiece);
+        if (!_pluginGroupKey.isEmpty()) {
+            LOG_INFO("已创建「插件」导航分组");
+        }
+    }
+    return _pluginGroupKey;
+}
+
+// 「插件」组内一个页面都不剩时，把分组本身也摘掉，避免留下空标题
+void C_Window::cleanupPluginGroupIfEmpty()
+{
+    // 分组一旦创建就常驻，不再删除。
+    // 原因：Ela 的 addExpanderNode / removeNavigationNode 对同一分组反复
+    // 创建与销毁时，navigationModel 内部状态会残留，配合子页增删很快段错误。
+    // 空分组只是个标题，留着不影响使用，换稳定性。
+    Q_UNUSED(_pluginGroupKey);
+}
+
+// widget 插件：把每个 nav-page 插件的 QML 控件注册成导航页
+//
+// 全部归到专属的「插件」分组，不混进「社交动态」。
+//
+// 关键约束：**导航项一旦创建就不删除**，插件停用时只把 holder 从栈里移出去。
+// Ela 的 addPageNode / removeNavigationNode 对同一个 expander 反复增删子节点时，
+// 内部 navigationModel 与 _compactMenuMap 会残留引用，连续三两轮就段错误。
+// 换成「只增不删」，导航结构不再变动，彻底规避这个问题。
+// 代价是停用过的插件在导航栏里仍占一个节点（点击时提示已停用），
+// 但换来了稳定性，值得。
+void C_Window::addWidgetPluginPages()
+{
+    // 连续快速启停会让 Ela 的导航模型来不及消化上一次的增删，
+    // 下一次 addPageNode 里 getNavigationNode() 可能拿到空指针并段错误。
+    // 重建期间直接忽略新请求，保证串行。
+    if (_rebuildingWidgetNav) {
+        LOG_INFO("[widget-nav] 正在重建，忽略本次请求");
+        return;
+    }
+    _rebuildingWidgetNav = true;
+    struct Guard
+    {
+        bool* flag;
+        ~Guard() { *flag = false; }
+    } guard{&_rebuildingWidgetNav};
+
+    const QString chatKey = _chatDialog->property("ElaPageKey").toString();
+
+    WidgetPluginMgr::instance()->reload(
+        // 移除阶段：切走当前页 → 摘导航项 → 控件推迟销毁
+        [this, chatKey](const QString& nodeKey) {
+            if (nodeKey.isEmpty()) {
+                return;
+            }
+            if (getCurrentNavigationPageKey() == nodeKey) {
+                navigation(chatKey);
+            }
+            QString ownerId;
+            for (auto it = _widgetPages.cbegin(); it != _widgetPages.cend(); ++it) {
+                if (it.value() == nodeKey) {
+                    ownerId = it.key();
+                    break;
+                }
+            }
+            QWidget* holder = _widgetHolders.take(ownerId).data();
+            if (!ownerId.isEmpty()) {
+                _widgetLoaded.remove(ownerId);
+                _widgetPages.remove(ownerId);
+            }
+            removeNavigationNode(nodeKey);
+            if (holder == nullptr) {
+                return;
+            }
+            holder->hide();
+
+            // QQuickWidget 的析构会拆 scene graph 与 RHI 资源，不能在
+            // removeNavigationNode 的同步栈里做，也不能和 holder 一起删。
+            // 分两步：先把 QQuickWidget 从 holder 上摘下来单独排队销毁，
+            // 等它真的没了，再销毁 holder 本身。
+            QWidget* quickChild = nullptr;
+            for (QObject* child : holder->children()) {
+                auto* q = qobject_cast<QQuickWidget*>(child);
+                if (q != nullptr) {
+                    quickChild = q;
+                    break;
+                }
+            }
+            if (quickChild != nullptr) {
+                quickChild->hide();
+                quickChild->setParent(nullptr);
+            }
+            QPointer<QWidget> holderGuard(holder);
+            QPointer<QWidget> quickGuard(quickChild);
+            // 全部用 deleteLater，交给事件循环按队列顺序处理：
+            //   QQuickWidget 先（拆 scene graph / RHI 资源）
+            //   holder 后（此时它的子控件已清空）
+            // 不用 delete：删除时机若落在信号/回调栈里，Qt 内部还在遍历该对象。
+            QTimer::singleShot(0, this, [quickGuard, holderGuard]() {
+                if (!quickGuard.isNull()) {
+                    quickGuard->deleteLater();
+                }
+                if (!holderGuard.isNull()) {
+                    holderGuard->deleteLater();
+                }
+            });
+        },
+        // 新增阶段：新建导航节点
+        [this](WidgetPluginMgr::Entry& entry) {
+            if (entry.mount != WidgetMount::NavPage) {
+                return;
+            }
+            ensurePluginGroup();
+            if (_pluginGroupKey.isEmpty()) {
+                LOG_WARN("「插件」导航分组创建失败");
+                return;
+            }
+
+            // 不设 parent：addPageNode 会把控件挂到 Ela 的 stacked widget 上，
+            // 若同时给 C_Window 当 parent，两边的所有权会打架（Ela 移除时可能
+            // 已经 delete 过一次，我们再 delete 就是双重释放 → 段错误）。
+            // 生命周期完全由 _widgetHolders 里的 QPointer 跟踪。
+            auto* placeholder = new QWidget();
+            const auto result = addPageNode(entry.title, placeholder, _pluginGroupKey,
+                                            iconFromName(entry.icon));
+            if (result != ElaNavigationType::Success) {
+                LOG_WARN("widget 插件导航项注册失败：" + entry.pluginId.toStdString());
+                placeholder->deleteLater();
+                return;
+            }
+            entry.holder = placeholder;
+            entry.nodeKey = placeholder->property("ElaPageKey").toString();
+            _widgetPages.insert(entry.pluginId, entry.nodeKey);
+            _widgetHolders.insert(entry.pluginId, placeholder);
+        });
+
+    // 运行时新建的分组默认是收起状态，这里主动展开，
+    // 否则用户启用插件后要手动点一下才能看到新页面
+    if (!_pluginGroupKey.isEmpty()) {
+        expandNavigationNode(_pluginGroupKey);
+    }
+}
+
+// 事件钩子：只读通知插件，与 message-filter（可改写消息）分工明确
+void C_Window::initEventHooks()
+{
+    // 应用启动完成
+    EventHookMgr::dispatch(QStringLiteral("onAppStart"), QJsonObject{});
+
+    // 收到消息：逐条通知，每条带 from / name / content
+    connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_text_chat_msg,
+            this, [](std::shared_ptr<TextChatMsg> msg) {
+        if (!msg) {
+            return;
+        }
+        const int selfUid = UserMgr::GetInstance()->GetUid();
+        for (const auto& m : msg->_chat_msgs) {
+            if (m == nullptr || m->_from_uid == selfUid) {
+                continue;
+            }
+            auto fi = UserMgr::GetInstance()->GetFriendById(m->_from_uid);
+            EventHookMgr::dispatch(QStringLiteral("onMessageReceived"),
+                               QJsonObject{{QStringLiteral("from"), m->_from_uid},
+                                           {QStringLiteral("name"),
+                                            fi ? fi->DisplayName()
+                                               : QString::number(m->_from_uid)},
+                                           {QStringLiteral("content"), m->_msg_content},
+                                           {QStringLiteral("time"),
+                                            static_cast<double>(m->_time)}});
+        }
+    });
+
+    // 好友上下线
+    connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_friend_status, this,
+            [](int uid, int status) {
+        auto fi = UserMgr::GetInstance()->GetFriendById(uid);
+        EventHookMgr::dispatch(status == 1 ? QStringLiteral("onFriendOnline")
+                                       : QStringLiteral("onFriendOffline"),
+                           QJsonObject{{QStringLiteral("uid"), uid},
+                                       {QStringLiteral("name"),
+                                        fi ? fi->DisplayName() : QString::number(uid)}});
+    });
+
+    // 新增好友（对方通过申请）
+    connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_add_auth_friend, this,
+            [](std::shared_ptr<AuthInfo> auth) {
+        if (!auth) {
+            return;
+        }
+        EventHookMgr::dispatch(QStringLiteral("onFriendAdded"),
+                           QJsonObject{{QStringLiteral("uid"), auth->_uid},
+                                       {QStringLiteral("name"), auth->_name},
+                                       {QStringLiteral("nick"), auth->_nick}});
+    });
+
+    // 页面切换：nodeKey 是 Ela 导航节点 key
+    connect(this, &ElaWindow::navigationNodeClicked, this,
+            [](ElaNavigationType::NavigationNodeType, QString nodeKey) {
+        EventHookMgr::dispatch(QStringLiteral("onPageChanged"),
+                           QJsonObject{{QStringLiteral("page"), nodeKey}});
+    });
+
+    // 主题切换：这里是所有切换来源的唯一收口——
+    // 标题栏的太阳/月亮按钮由 ElaAppBar 内部处理（只调 setThemeMode，不写配置），
+    // 快捷键和 AI 工具走 slot_window_op，设置页走自己的下拉框。
+    // 统一在 themeModeChanged 里持久化，避免各入口各写一遍还漏掉。
+    connect(eTheme, &ElaTheme::themeModeChanged, this, [](ElaThemeType::ThemeMode mode) {
+        QSettings ui(AppPaths::uiSettingsFile(), QSettings::IniFormat);
+        ui.setValue("theme", mode == ElaThemeType::Dark ? 1 : 0);
+        ui.sync();
+
+        EventHookMgr::dispatch(QStringLiteral("onThemeChanged"),
+                           QJsonObject{{QStringLiteral("mode"),
+                                        mode == ElaThemeType::Dark ? QStringLiteral("dark")
+                                                                   : QStringLiteral("light")}});
+    });
 }
 
 void C_Window::Slot_Set_Msg_Num(QWidget *p, int n)
@@ -578,7 +1131,7 @@ void C_Window::slot_window_op(const QString& op, const QString& arg)
     }
     if (op == QLatin1String("clear_cache")) {
         if (arg == QLatin1String("wallpaper")) {
-            const QString dir = QCoreApplication::applicationDirPath() + "/wallpaper";
+            const QString dir = AppPaths::wallpaperDir();
             QDir(dir).removeRecursively();
             QDir().mkpath(dir);
         }
@@ -592,6 +1145,13 @@ void C_Window::slot_window_op(const QString& op, const QString& arg)
             }
         }
         ADDMSG(ElaMessageBarType::Top, "缓存已清理", this, 1, 2000);
+        return;
+    }
+    if (op == QLatin1String("switch_theme")) {
+        const bool dark = (arg == QLatin1String("dark"));
+        eTheme->setThemeMode(dark ? ElaThemeType::Dark : ElaThemeType::Light);
+        ADDMSG(ElaMessageBarType::Top, dark ? "已切换到深色模式" : "已切换到浅色模式",
+               this, 1, 1500);
         return;
     }
     if (op == QLatin1String("window_minimize")) {
@@ -644,7 +1204,7 @@ void C_Window::slot_delete_friend_notify(int fromuid)
 bool C_Window::shouldPopupNotice(bool requireMinimized) const
 {
     // 设置页"消息通知"总开关（默认开），关掉则右下角一律不弹
-    QSettings uiSettings(QCoreApplication::applicationDirPath() + "/ui_settings.ini",
+    QSettings uiSettings(AppPaths::uiSettingsFile(),
                          QSettings::IniFormat);
     if (!uiSettings.value("notifyOn", true).toBool()) {
         return false;
@@ -682,6 +1242,11 @@ void C_Window::slot_popup_text_chat_msg(std::shared_ptr<TextChatMsg> msg)
         return;
     }
     if (!shouldPopupNotice(true)) {
+        return;
+    }
+    // 通知规则插件：免打扰时段内不弹，命中关键词白名单除外
+    const QString lastContent = msg->_chat_msgs.back()->_msg_content;
+    if (!NotifyRuleMgr::allowNotify(lastContent)) {
         return;
     }
     auto fi = UserMgr::GetInstance()->GetFriendById(msg->_from_uid);

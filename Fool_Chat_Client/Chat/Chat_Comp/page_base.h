@@ -19,6 +19,14 @@ public:
     ~Page_Base() override;
 protected:
     void createCustomWidget(QString desText);
+    /**
+     * 让页面内容透出主窗口壁纸
+     *
+     * addCentralWidget 内部创建的 ElaScrollArea 的 viewport 会用 palette 填色，
+     * 在壁纸环境下表现为一大块实色底。关掉 viewport 的自动填充即可。
+     * 需在 addCentralWidget 之后调用。
+     */
+    void makeContentTransparent();
 
 };
 

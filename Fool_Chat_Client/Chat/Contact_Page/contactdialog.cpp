@@ -5,6 +5,7 @@
 #include "../Chat_Comp/conuseritem.h"
 #include "../../src/core/Logger.h"
 #include "../../src/core/tcpmgr.h"
+#include "../../src/core/uitokens.h"
 #include "msgtip.h"
 #include "ElaToolButton.h"
 #include <QHBoxLayout>
@@ -21,13 +22,24 @@ ContactDialog::ContactDialog(QWidget *parent)
     this->setTitleVisible(false);
     ui->setupUi(content);
     // ElaText 颜色绑定主题（自带样式表不吃 palette 更新）
-    addCentralWidget(content);
+    // 关掉内建竖向拖拽手势：它会抢走鼠标拖动，把整页往上卷
+    addCentralWidget(content, true, false, 0);
+    makeContentTransparent();
+    // 页面与承载 UI 的容器保持默认（不画背景），壁纸从主窗口透上来。
+    // 不能用 QWidget { background: transparent } 这类宽选择器，会把卡片也一起清掉。
+    setAttribute(Qt::WA_StyledBackground, false);
+    content->setAttribute(Qt::WA_StyledBackground, false);
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+    });
+
     // 搜索框右侧加刷新按钮：重新拉取服务端好友/申请列表
     auto* refresh_btn = new ElaToolButton(this);
     refresh_btn->setIsTransparent(true);
     refresh_btn->setElaIcon(ElaIconType::ArrowsRotate);
     refresh_btn->setToolTip("刷新通讯录");
-    refresh_btn->setFixedSize(36, 36);
+    refresh_btn->setFixedSize(30, 30);
     auto* search_item = ui->verticalLayout_2->takeAt(0);
     delete search_item;
     auto* header_row = new QHBoxLayout();
@@ -76,6 +88,18 @@ ContactDialog::ContactDialog(QWidget *parent)
 ContactDialog::~ContactDialog()
 {
     delete ui;
+}
+
+// 列表栏 / 详情区底色按 token 重刷（主题切换后调用）
+void ContactDialog::applyThemeStyle()
+{
+    // 壁纸环境：列表栏与详情区都透明，壁纸统一透出
+    ui->widget_3->setAttribute(Qt::WA_StyledBackground, false);
+    ui->widget_3->setStyleSheet(
+        QStringLiteral("QWidget#widget_3 { background: transparent; border: none; }"));
+    ui->stackedWidget->setAttribute(Qt::WA_StyledBackground, true);
+    ui->stackedWidget->setStyleSheet(
+        QStringLiteral("QStackedWidget { background: transparent; border: none; }"));
 }
 
 void ContactDialog::ShowSearch(bool bsearch)
@@ -163,7 +187,7 @@ void ContactDialog::handleGlobalMousePress(QMouseEvent* event)
         return;
     }
 
-    QWidget* clickedWidget = QApplication::widgetAt(event->globalPos());
+    QWidget* clickedWidget = QApplication::widgetAt(event->globalPosition().toPoint());
 
     // 如果点击的是当前对话框内的元素，不处理
     if (this->isAncestorOf(clickedWidget)) {
@@ -202,12 +226,8 @@ void ContactDialog::loadMoreConUser()
             if (ui->con_user_list->hasItemForUid(friend_ele->_uid)) {
                 continue;
             }
-            auto* chat_user_wid = new ConUserItem();
-            chat_user_wid->SetInfo(friend_ele);
-            QListWidgetItem* item = new QListWidgetItem;
-            item->setSizeHint(chat_user_wid->sizeHint());
-            ui->con_user_list->addItem(item);
-            ui->con_user_list->setItemWidget(item,chat_user_wid);
+            // 走列表统一入口：条目会纳入"联系人"折叠分组管理
+            ui->con_user_list->addContactItem(friend_ele);
         }
         // 更新已加载条目（通讯录游标；推进 chat 游标会导致本页反复拉取同一批好友）
         UserMgr::GetInstance()->UpdateContactLoadedCount();
@@ -281,18 +301,9 @@ void ContactDialog::slot_friend_list_refreshed(bool ok)
         }
     }
 
-    // 3) 补新增好友（hasItemForUid 去重，追加到列表尾部联系人区）
+    // 3) 补新增好友（hasItemForUid 去重，走列表统一入口纳入折叠分组）
     for (auto& fi : mgr->GetAllFriends()) {
-        if (ui->con_user_list->hasItemForUid(fi->_uid)) {
-            continue;
-        }
-        auto* wid = new ConUserItem();
-        wid->SetInfo(fi);
-        wid->SetItemType(ListItemType::CONTACT_USER_ITEM);
-        auto* item = new QListWidgetItem;
-        item->setSizeHint(wid->sizeHint());
-        ui->con_user_list->addItem(item);
-        ui->con_user_list->setItemWidget(item, wid);
+        ui->con_user_list->addContactItem(fi);
     }
 
     // 4) 申请列表按最新数据整页重建

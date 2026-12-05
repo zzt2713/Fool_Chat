@@ -33,9 +33,23 @@ static std::string TodayStr()
     return buffer;
 }
 
+namespace {
+// 日志目录（绝对路径）；为空时退回 "log"
+std::string g_logDir;
+std::string logDirPath()
+{
+    return g_logDir.empty() ? std::string("log") : g_logDir;
+}
+} // namespace
+
+void Logger::setLogDirectory(const std::string& dir)
+{
+    g_logDir = dir;
+}
+
 std::string Logger::currentLogPath()
 {
-    return "log/foolchat_" + TodayStr() + ".log";
+    return logDirPath() + "/foolchat_" + TodayStr() + ".log";
 }
 
 // 文件名按日期字典序即时间序，只清理 foolchat_YYYYMMDD.log，超 30 个删最旧
@@ -44,7 +58,7 @@ static void CleanupOldLogs(const std::string& keepFileName)
     const int kMaxLogFiles = 30;
     std::error_code ec;
     std::vector<std::string> logs;
-    for (const auto& entry : std::filesystem::directory_iterator("log", ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(logDirPath(), ec)) {
         if (!entry.is_regular_file(ec)) {
             continue;
         }
@@ -61,13 +75,13 @@ static void CleanupOldLogs(const std::string& keepFileName)
     // 保留最新 kMaxLogFiles-1 个 + 当天正在写的，其余删除
     const int removeCount = static_cast<int>(logs.size()) - (kMaxLogFiles - 1);
     for (int i = 0; i < removeCount; ++i) {
-        std::filesystem::remove("log/" + logs[i], ec);
+        std::filesystem::remove(logDirPath() + "/" + logs[i], ec);
     }
 }
 
 Logger::Logger() {
     std::error_code ec;
-    std::filesystem::create_directories("log", ec);
+    std::filesystem::create_directories(logDirPath(), ec);
     logDate_ = TodayStr();
     CleanupOldLogs("foolchat_" + logDate_ + ".log");
     logFile_.open(currentLogPath(), std::ios::app);

@@ -182,6 +182,9 @@ struct TextChatData{
     int _from_uid;
     int _to_uid;
     qint64 _time; // 消息时间（毫秒时间戳）：协议带 time 字段时为服务端时间，否则为客户端收到时间
+    // AI 工具回执（每项形如 {"kind":"clock","data":{...}}）。
+    // 非空时气泡渲染成界面级回执卡，_msg_content 只作为历史上下文保留。
+    QJsonArray _uis;
 };
 
 struct TextChatMsg{

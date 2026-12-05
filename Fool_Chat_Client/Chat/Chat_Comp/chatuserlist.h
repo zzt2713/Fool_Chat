@@ -19,6 +19,8 @@ private:
     bool _load_pending;
     QLabel* _emptyLabel{nullptr}; // 空列表占位提示
     void updateEmptyLabel();
+    // 空态文字颜色按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void resizeEvent(QResizeEvent* event) override;

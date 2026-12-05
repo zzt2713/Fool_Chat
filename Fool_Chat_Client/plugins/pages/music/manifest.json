@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.page.music",
+  "name": "音乐盒",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "内置音乐播放页，支持本地曲库播放",
+  "type": "page",
+  "builtin": true,
+  "defaultEnabled": false,
+  "minAppVersion": "1.0.0"
+}

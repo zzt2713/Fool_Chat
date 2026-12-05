@@ -1,8 +1,10 @@
 #include "chatitembase.h"
 #include "pixmaputil.h"
 #include "themedtext.h"
+#include "uitokens.h"
 #include <QTextEdit>
 #include <QContextMenuEvent>
+#include <QMetaObject>
 
 ChatItemBase::ChatItemBase(ChatRole role, QWidget *parent):QWidget(parent),_role(role)
 {
@@ -11,29 +13,30 @@ ChatItemBase::ChatItemBase(ChatRole role, QWidget *parent):QWidget(parent),_role
     _pNameLabel->setObjectName("chat_user_name");
     // 不设 TextStyle 则颜色不跟主题走，暗黑下会是黑字
     _pNameLabel->setTextStyle(ElaTextType::Body);
-    BindTextToTheme(_pNameLabel);
+    BindMutedTextToTheme(_pNameLabel);
     QFont font("Microsoft YaHei");
-    font.setPointSize(9);
+    // 统一像素制：与气泡正文（14px）拉开一档，作为次级信息
+    font.setPixelSize(11);
     _pNameLabel->setFont(font);
-    _pNameLabel->setFixedHeight(20);
+    _pNameLabel->setFixedHeight(16);
 
     // 用户头像
     _pIconLabel = new QLabel();
     _pIconLabel->setScaledContents(false);
-    _pIconLabel->setFixedSize(42,42);
+    _pIconLabel->setFixedSize(38,38);
     _pIconLabel->installEventFilter(this);
 
     _pBubble = new QWidget();
 
     QGridLayout *pGLayout = new QGridLayout();
-    pGLayout->setVerticalSpacing(3);
-    pGLayout->setHorizontalSpacing(3);
-    pGLayout->setContentsMargins(3,3,3,3);
+    pGLayout->setVerticalSpacing(4);
+    pGLayout->setHorizontalSpacing(4);
+    pGLayout->setContentsMargins(4,4,4,4);
 
     QSpacerItem *pSpacer = new QSpacerItem(40, 20, QSizePolicy::Expanding, QSizePolicy::Minimum);
     if(_role == ChatRole::Self)
     {
-        // 自己发的消息不显示昵称，隐藏而非置空，避免留下 20px 空行
+        // 自己发的消息不显示昵称，隐藏而非置空，避免留下空行
         _pNameLabel->hide();
         pGLayout->addWidget(_pNameLabel, 0,1, 1,1);
         pGLayout->addWidget(_pIconLabel, 0, 2, 2,1, Qt::AlignTop);
@@ -42,7 +45,7 @@ ChatItemBase::ChatItemBase(ChatRole role, QWidget *parent):QWidget(parent),_role
         pGLayout->setColumnStretch(0, 2);
         pGLayout->setColumnStretch(1, 3);
     }else{
-        _pNameLabel->setContentsMargins(8,0,0,0);
+        _pNameLabel->setContentsMargins(10,0,0,0);
         _pNameLabel->setAlignment(Qt::AlignLeft);
         pGLayout->addWidget(_pIconLabel, 0, 0, 2,1, Qt::AlignTop);
         pGLayout->addWidget(_pNameLabel, 0,1, 1,1);
@@ -54,6 +57,12 @@ ChatItemBase::ChatItemBase(ChatRole role, QWidget *parent):QWidget(parent),_role
     this->setLayout(pGLayout);
 }
 
+void ChatItemBase::setShowName(bool show)
+{
+    // 自己发的消息永远不显示昵称
+    _pNameLabel->setVisible(show && _role != ChatRole::Self);
+}
+
 void ChatItemBase::setUserName(const QString &name)
 {
     _pNameLabel->setText(name);
@@ -61,8 +70,8 @@ void ChatItemBase::setUserName(const QString &name)
 
 void ChatItemBase::setUserIcon(const QPixmap &icon)
 {
-    // 高保真圆图，避免 setScaledContents 二次拉伸发糊
-    _pIconLabel->setPixmap(PixmapUtil::round(icon, QSize(42, 42), devicePixelRatioF()));
+    // 高保真圆形头像（与列表一致），避免 setScaledContents 二次拉伸发糊
+    _pIconLabel->setPixmap(PixmapUtil::round(icon, QSize(38, 38), devicePixelRatioF()));
 }
 
 void ChatItemBase::setUserId(int uid)
@@ -72,12 +81,18 @@ void ChatItemBase::setUserId(int uid)
 
 void ChatItemBase::setFontScale(qreal scale)
 {
+    // 自绘回执卡（ToolUiCard）自己维护基准字号，交给它的 fontScale 属性。
+    // 用 invokeMethod 而不是 setProperty：动态属性不会触发 Q_PROPERTY 的 setter
+    if (_pBubble != nullptr && _pBubble->metaObject()->indexOfProperty("fontScale") >= 0) {
+        QMetaObject::invokeMethod(_pBubble, "setFontScale", Q_ARG(qreal, scale));
+    }
     for (QTextEdit* edit : _pBubble->findChildren<QTextEdit*>()) {
         QFont f = edit->font();
-        if (_baseFontPt <= 0) {
-            _baseFontPt = f.pointSizeF() > 0 ? f.pointSizeF() : 9.0;
+        // 字号统一像素制：首次记录基准像素字号，之后按比例缩放
+        if (_baseFontPx <= 0) {
+            _baseFontPx = f.pixelSize() > 0 ? f.pixelSize() : 14;
         }
-        f.setPointSizeF(qMax(6.0, _baseFontPt * scale));
+        f.setPixelSize(qMax(10, qRound(_baseFontPx * scale)));
         edit->setFont(f);
     }
 }
@@ -98,15 +113,17 @@ void ChatItemBase::setSendStatus(int st)
     _sendStatus = st;
     if (st == 0) {
         _pStatus->setText(QStringLiteral("发送中…"));
-        _pStatus->setStyleSheet("color: rgba(128, 128, 128, 0.9);");
+        _pStatus->setStyleSheet(QStringLiteral("color: %1;").arg(UiTokens::qss(UITokens->textMuted())));
+        _pStatus->setCursor(Qt::ArrowCursor);
     }
     else if (st == 1) {
         _pStatus->setText(QStringLiteral("已送达"));
-        _pStatus->setStyleSheet("color: rgba(128, 128, 128, 0.9);");
+        _pStatus->setStyleSheet(QStringLiteral("color: %1;").arg(UiTokens::qss(UITokens->textMuted())));
+        _pStatus->setCursor(Qt::ArrowCursor);
     }
     else {
         _pStatus->setText(QStringLiteral("发送失败，点击重试"));
-        _pStatus->setStyleSheet("color: #ff4d4f;");
+        _pStatus->setStyleSheet(QStringLiteral("color: %1;").arg(UiTokens::qss(UITokens->danger())));
         _pStatus->setCursor(Qt::PointingHandCursor);
     }
 }

@@ -56,7 +56,14 @@ QByteArray ranImg::fetchImageData(const QString& type)
 
         loop.exec();
 
-        if (reply->error() == QNetworkReply::NoError && timeoutTimer.isActive()) {
+        // 超时后必须主动中止：否则请求仍在后台继续，deleteLater 会让回调
+        // 落到已释放对象上；同时 isActive() 为 false 说明是超时而非正常完成
+        const bool timedOut = !timeoutTimer.isActive();
+        if (timedOut) {
+            reply->abort();
+        }
+
+        if (!timedOut && reply->error() == QNetworkReply::NoError) {
             imageData = reply->readAll();
         } else {
             qWarning() << "Network error or timeout:" << reply->errorString();
@@ -89,8 +96,8 @@ void ranImg::getImgOrNullAsync(const QString& type,
 {
     QNetworkRequest request;
     FillImageRequest(request, ImageUrlFor(type));
-    // 网络层超时兜底，不再依赖嵌套事件循环计时
-    request.setTransferTimeout(8000);
+    // 单次请求 5s，失败自动重试一次（retriesLeft 默认 1）
+    request.setTransferTimeout(5000);
 
     QNetworkReply* reply = _manager.get(request);
     // reply 作接收者：请求对象销毁时连接自动断开，回调内不触碰单例生命周期
@@ -130,7 +137,7 @@ void ranImg::getByUrlAsync(const QString& url,
     }
     QNetworkRequest request;
     FillImageRequest(request, QUrl(url.trimmed()));
-    request.setTransferTimeout(8000);
+    request.setTransferTimeout(5000);
 
     QNetworkReply* reply = _manager.get(request);
     QObject::connect(reply, &QNetworkReply::finished, reply,

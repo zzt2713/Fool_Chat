@@ -7,16 +7,27 @@
 #include "ElaImageCard.h"
 #include "textbubble.h"
 #include "typingdots.h"
+#include "tooluicard.h"
 #include "themedtext.h"
 #include "picturebubble.h"
+#include "filebubble.h"
 #include "usermgr.h"
+#include "../src/core/stickerplugin.h"
+#include "../src/core/pluginmgr.h"
+#include "../src/core/eventhookmgr.h"
+#include "../src/core/widgetpluginmgr.h"
+#include <QQuickWidget>
 #include "chatitembase.h"
 #include <QJsonDocument>
 #include <QTimer>
 #include <QDateTime>
 #include <QMenu>
+#include <ElaMenu.h>
 #include <QSplitter>
 #include <QSplitterHandle>
+#include <QGridLayout>
+#include <QToolButton>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QFileDialog>
@@ -26,11 +37,13 @@
 #include "ElaText.h"
 #include "ElaDialog.h"
 #include "ElaPushButton.h"
+#include "ElaTheme.h"
 #include "tcpmgr.h"
 #include <QUuid>
 #include "aimgr.h"
 #include "msgtip.h"
 #include "callui.h"
+#include "uitokens.h"
 #include <QStringLiteral>
 
 ChatWid::ChatWid(QWidget *parent)
@@ -40,24 +53,48 @@ ChatWid::ChatWid(QWidget *parent)
     ui->setupUi(this);
     // ElaText 颜色绑定主题（自带样式表不吃 palette 更新）
     ui->title_lb->setTextStyle(ElaTextType::Body);
+    ui->title_lb->setTextPixelSize(15);
     BindTextToTheme(ui->title_lb);
+    // 状态文案：在线/离线，次级文字色
+    ui->status_text->setTextPixelSize(11);
+    BindMutedTextToTheme(ui->status_text);
     // 输入框文字颜色同样绑定主题
-    auto applyInputColor = [edit = ui->chatEdit](ElaThemeType::ThemeMode mode) {
-        const QColor color = eTheme->getThemeColor(mode, ElaThemeType::BasicText);
-        edit->setStyleSheet(QStringLiteral("QTextEdit{color:%1;}").arg(color.name()));
+    auto applyInputColor = [edit = ui->chatEdit]() {
+        edit->setStyleSheet(QStringLiteral("QTextEdit{background:transparent;border:none;color:%1;font-size:14px;}")
+                                .arg(UiTokens::qss(UITokens->text())));
     };
-    applyInputColor(eTheme->getThemeMode());
-    connect(eTheme, &ElaTheme::themeModeChanged, ui->chatEdit, applyInputColor);
+    applyInputColor();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, ui->chatEdit, applyInputColor);
     // 聊天区任意位置可拖入图片文件
     setAcceptDrops(true);
+    // 输入框占位文案（QTextEdit 原生支持，不占内容）
+    ui->chatEdit->setPlaceholderText(QStringLiteral("输入消息…"));
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+    });
 
     ui->emo_btn->setIsTransparent(true);
     ui->emo_btn->setElaIcon(ElaIconType::FaceSmile);
     ui->emo_btn->setToolTip("表情");
 
+    ui->sticker_btn->setIsTransparent(true);
+    ui->sticker_btn->setElaIcon(ElaIconType::FaceGrinHearts);
+    ui->sticker_btn->setToolTip("表情包");
+    // 没有启用的表情包插件时整个按钮不出现
+    auto updateStickerBtn = [this]() {
+        ui->sticker_btn->setVisible(!StickerPluginMgr::packs().isEmpty());
+    };
+    updateStickerBtn();
+    connect(PluginMgr::GetInstance().get(), &PluginMgr::sigPluginEnabledChanged,
+            this, [updateStickerBtn](const QString&) { updateStickerBtn(); });
+
     ui->file_btn->setIsTransparent(true);
     ui->file_btn->setElaIcon(ElaIconType::File);
     ui->file_btn->setToolTip("文件");
+
+    // widget 插件：chat-toolbar 挂载点，按钮排在 spacer 之后、发送按钮之前
+    mountToolbarPlugins();
 
     ui->video_btn->setIsTransparent(true);
     ui->video_btn->setElaIcon(ElaIconType::Video);
@@ -79,7 +116,8 @@ ChatWid::ChatWid(QWidget *parent)
     ui->more_btn->setElaIcon(ElaIconType::Ellipsis);
     ui->more_btn->setToolTip("更多");
     connect(ui->more_btn, &ElaToolButton::clicked, this, [this]() {
-        QMenu menu(this);
+        // 用 ElaMenu 而不是原生 QMenu：原生菜单不受主题控制，暗色下会变成一块白板
+        ElaMenu menu(this);
         QAction* summaryAct = menu.addAction(QStringLiteral("AI 总结本会话"));
         connect(summaryAct, &QAction::triggered, this, [this]() {
             if (_user_info == nullptr || AiMgr::GetInstance()->IsBusy()) {
@@ -109,8 +147,8 @@ ChatWid::ChatWid(QWidget *parent)
 
     ui->status_lb->setStatus(true);
 
-    ui->avatar_wid->setFixedSize(35,35);
-    ui->avatar_wid->setBorderRadius(35 / 2);
+    ui->avatar_wid->setFixedSize(34,34);
+    ui->avatar_wid->setBorderRadius(8);
     ui->avatar_wid->setCardImage(IMG_IMAGE("pp"));
     ui->avatar_wid->setIsPreserveAspectCrop(true);
 
@@ -119,30 +157,80 @@ ChatWid::ChatWid(QWidget *parent)
     // QQ 式：聊天区/输入区间隔条默认隐形，悬停显示细线，拖拽调节输入框高度
     QVBoxLayout* chatLayout = qobject_cast<QVBoxLayout*>(ui->chat_dat_wid->layout());
     if (chatLayout != nullptr) {
-        auto* bottomWidget = new QWidget(ui->chat_dat_wid);
-        auto* bottomLayout = new QVBoxLayout(bottomWidget);
-        bottomLayout->setContentsMargins(0, 0, 0, 0);
-        bottomLayout->setSpacing(0);
-        for (QWidget* w : QList<QWidget*>{ui->tool_wid, ui->chatEdit, ui->send_wid}) {
-            chatLayout->removeWidget(w);
-            bottomLayout->addWidget(w);
-        }
+        // 输入区已经是一个整体（composer_wid：外框 + 输入框 + 框内工具行），
+        // 不再拆成三段重新拼，直接让 splitter 管它
+        auto* bottomWidget = ui->composer_wid;
+        chatLayout->removeWidget(bottomWidget);
         chatLayout->removeWidget(ui->chat_data_list);
         auto* splitter = new QSplitter(Qt::Vertical, ui->chat_dat_wid);
-        splitter->setHandleWidth(6);
+        // 把手加高到 10px：6px 在壁纸上几乎摸不到
+        splitter->setHandleWidth(10);
         splitter->setChildrenCollapsible(false);
-        splitter->setStyleSheet(QStringLiteral(
-            "QSplitter::handle { background: transparent; }"
-            "QSplitter::handle:hover { background: rgba(128, 128, 128, 0.45); }"));
-        if (QSplitterHandle* handle = splitter->handle(0)) {
-            handle->setCursor(Qt::SplitVCursor);
-        }
+        splitter->setObjectName("chat_splitter");
         splitter->addWidget(ui->chat_data_list);
         splitter->addWidget(bottomWidget);
+        // 把手在 addWidget 之后才存在，必须等这里再取
+        if (QSplitterHandle* handle = splitter->handle(0)) {
+            handle->setCursor(Qt::SplitVCursor);
+            handle->setObjectName("chat_splitter_handle");
+            // 把手内放一个居中的胶囊，作为"此处可拖"的常显提示
+            auto* handleLayout = new QHBoxLayout(handle);
+            handleLayout->setContentsMargins(0, 0, 0, 0);
+            handleLayout->setAlignment(Qt::AlignCenter);
+            _splitterGrip = new QWidget(handle);
+            _splitterGrip->setObjectName("chat_splitter_grip");
+            _splitterGrip->setFixedSize(44, 4);
+            _splitterGrip->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            handleLayout->addWidget(_splitterGrip);
+        }
+        // 只允许底部输入组随拖拽变高，消息区吸收剩余空间
         splitter->setStretchFactor(0, 1);
         splitter->setStretchFactor(1, 0);
-        splitter->setSizes({400, 160});
-        chatLayout->addWidget(splitter);
+        splitter->setSizes({400, 200});
+        // 底部输入组下限 120 / 上限不设，避免拖到把消息区挤没
+        bottomWidget->setMinimumHeight(120);
+
+        // chat-panel 挂载点：有插件时把聊天区再套一层水平 splitter，右侧放抽屉。
+        // 没有插件就保持原样，避免多一层容器影响现有布局与拖拽手感。
+        QList<WidgetPluginMgr::Entry> panels =
+            WidgetPluginMgr::instance()->entriesFor(WidgetMount::ChatPanel);
+        if (panels.isEmpty()) {
+            chatLayout->addWidget(splitter);
+        } else {
+            auto* hSplitter = new QSplitter(Qt::Horizontal, ui->chat_dat_wid);
+            hSplitter->setHandleWidth(4);
+            hSplitter->setChildrenCollapsible(true);
+            hSplitter->addWidget(splitter);
+            for (const WidgetPluginMgr::Entry& e : panels) {
+                const PluginManifest* m = PluginMgr::GetInstance()->find(e.pluginId);
+                if (m == nullptr) {
+                    continue;
+                }
+                QString error;
+                QQuickWidget* quick = WidgetPluginMgr::createQuickWidget(*m, error);
+                if (quick == nullptr) {
+                    LOG_WARN("chat-panel 插件加载失败：" + e.pluginId.toStdString() + " → "
+                             + error.toStdString());
+                    PluginMgr::GetInstance()->setLoadError(e.pluginId, error);
+                    continue;
+                }
+                quick->setMinimumWidth(160);
+                hSplitter->addWidget(quick);
+            }
+            // 抽屉默认收起到最小宽度，需要时拖出来
+            if (hSplitter->count() > 1) {
+                QList<int> sizes;
+                sizes << 1000;
+                for (int i = 1; i < hSplitter->count(); ++i) {
+                    sizes << 160;
+                }
+                hSplitter->setSizes(sizes);
+            }
+            chatLayout->addWidget(hSplitter);
+        }
+        _chatSplitter = splitter;
+        // splitter 刚创建，补一次主题样式（首次 applyThemeStyle 时它还不存在）
+        applyThemeStyle();
     }
 
     // Ctrl+滚轮缩放气泡字体
@@ -219,9 +307,74 @@ ChatWid::~ChatWid()
     delete ui;
 }
 
+// 头部/输入区/分隔条底色与描边：全部走 token，主题切换后重刷
+void ChatWid::applyThemeStyle()
+{
+    // 聊天区全透明：壁纸从主窗口透上来，任何一层实色都会把壁纸盖住
+    const QString divider = UiTokens::qss(UITokens->divider());
+
+    // 普通 QWidget 要生效 QSS 的 background/border，必须开 WA_StyledBackground
+    for (QWidget* w : {ui->title_wid, ui->chat_dat_wid, ui->composer_wid, ui->tool_wid}) {
+        w->setAttribute(Qt::WA_StyledBackground, true);
+        w->setAutoFillBackground(false);
+    }
+    ui->composer_box->setAttribute(Qt::WA_StyledBackground, true);
+    ui->composer_box->setAutoFillBackground(false);
+
+    // 头部：透明底 + 一条底部分割线（分割线本身也要半透明，避免在壁纸上是一条硬线）
+    QColor headLine = UITokens->divider();
+    headLine.setAlpha(90);
+    ui->title_wid->setStyleSheet(
+        QStringLiteral("QWidget#title_wid { background: transparent; border-bottom: 1px solid %1; }")
+            .arg(UiTokens::qss(headLine)));
+    ui->chat_dat_wid->setStyleSheet(
+        QStringLiteral("QWidget#chat_dat_wid { background: transparent; border: none; }"));
+    ui->composer_wid->setStyleSheet(
+        QStringLiteral("QWidget#composer_wid { background: transparent; border: none; }"));
+    // 输入区外框：半透底 + 细描边（A2），壁纸花纹微微透出，又有明确边界
+    QColor boxBg = UITokens->surfaceRaised();
+    // 壁纸模式下输入框只留一层薄遮罩，太实会像一块白板压在壁纸上
+    boxBg.setAlpha(UITokens->isDark() ? 110 : 96);
+    QColor boxEdge = UITokens->border();
+    boxEdge.setAlpha(130);
+    ui->composer_box->setStyleSheet(
+        QStringLiteral("QWidget#composer_box { background: %1; border: 1px solid %2;"
+                       " border-radius: 10px; }")
+            .arg(UiTokens::qss(boxBg), UiTokens::qss(boxEdge)));
+    // 工具行在框内，透明底、无分割线
+    ui->tool_wid->setStyleSheet(
+        QStringLiteral("QWidget#tool_wid { background: transparent; border: none; }"));
+    // 发送按钮：主色实底 + 白字，悬停/按下走主色明度档
+    ui->send_btn->setStyleSheet(
+        QStringLiteral("QPushButton { background: %1; color: #FFFFFF; border: none;"
+                       " border-radius: 5px; font-size: 12px; font-weight: 500; }"
+                       "QPushButton:hover { background: %2; }"
+                       "QPushButton:pressed { background: %3; }")
+            .arg(UiTokens::qss(UITokens->primary()),
+                 UiTokens::qss(UITokens->primaryHover()),
+                 UiTokens::qss(UITokens->primaryPress())));
+
+    // 拖拽分隔条：把手里常显一个居中的小胶囊（壁纸上不放整条横线），悬停染主色。
+    // 首次调用本函数时 splitter 还没创建，必须判空。
+    if (_chatSplitter == nullptr) {
+        return;
+    }
+    _chatSplitter->setStyleSheet(
+        QStringLiteral("QSplitter::handle { background: transparent; }"));
+    if (_splitterGrip != nullptr) {
+        QColor grip = UITokens->textSecondary();
+        grip.setAlpha(75);
+        _splitterGrip->setStyleSheet(
+            QStringLiteral("QWidget#chat_splitter_grip { background: %1; border-radius: 2px; }")
+                .arg(UiTokens::qss(grip)));
+    }
+}
+
 void ChatWid::SetStatus(bool b_status)
 {
     ui->status_lb->setStatus(b_status);
+    // 头像旁状态点已有颜色语义，文案同步，避免"绿点 + 在线"两处不一致
+    ui->status_text->setText(b_status ? QStringLiteral("在线") : QStringLiteral("离线"));
 }
 
 void ChatWid::SetUserInfo(std::shared_ptr<UserInfo> user_info)
@@ -249,7 +402,7 @@ void ChatWid::SetUserInfo(std::shared_ptr<UserInfo> user_info)
 void ChatWid::AppendChatMsg(std::shared_ptr<TextChatData> msg, bool live)
 {
     if (live) {
-        appendTimeDividerIfNeeded();
+        appendTimeDividerIfNeeded(msg->_time);
     }
     auto self_info = UserMgr::GetInstance()->GetUserInfo();
     ChatRole role;
@@ -273,17 +426,28 @@ void ChatWid::AppendChatMsg(std::shared_ptr<TextChatData> msg, bool live)
             return;
         }
         pChatItem->setUserName(friend_info->DisplayName());
+        // 当前只有单聊：对方是谁看会话头部标题就够了，气泡上方不再重复昵称。
+        // 将来做群聊时把这里改成 true 即可恢复。
+        pChatItem->setShowName(false);
         pChatItem->setUserIcon(QPixmap(friend_info->_icon));
         pChatItem->setUserId(friend_info->_uid);
         pChatItem->setFontScale(_chatFontScale);
         connect(pChatItem, &ChatItemBase::sigIconClicked, this, &ChatWid::sig_show_profile);
         connect(pChatItem, &ChatItemBase::sigContextMenuRequested, this, &ChatWid::showItemContextMenu);
-        TextBubble* pBubble = new TextBubble(role, msg->_msg_content);
-        // AI 回复按 Markdown 渲染，普通好友消息保持纯文本
-        if (msg->_from_uid == -1) {
-            pBubble->setMarkdownText(msg->_msg_content);
+        // 带工具回执的 AI 消息渲染成界面卡；_msg_content 只作历史上下文保留
+        if (msg->_from_uid == -1 && !msg->_uis.isEmpty()) {
+            pChatItem->setWidget(ToolUiCard::create(msg->_uis));
+            // 卡片换上之后再设缩放：上面那次 setFontScale 打在旧空控件上
+            pChatItem->setFontScale(_chatFontScale);
         }
-        pChatItem->setWidget(pBubble);
+        else {
+            TextBubble* pBubble = new TextBubble(role, msg->_msg_content);
+            // AI 回复按 Markdown 渲染，普通好友消息保持纯文本
+            if (msg->_from_uid == -1) {
+                pBubble->setMarkdownText(msg->_msg_content);
+            }
+            pChatItem->setWidget(pBubble);
+        }
         ui->chat_data_list->appendItem(pChatItem);
     }
 
@@ -295,6 +459,7 @@ void ChatWid::appendAiPlaceholder()
     auto aiInfo = UserMgr::GetInstance()->GetFriendById(-1);
     ChatItemBase* item = new ChatItemBase(ChatRole::Other);
     item->setUserName(aiInfo ? aiInfo->_name : QStringLiteral("AI助手"));
+    item->setShowName(false);   // 与普通消息一致：单聊不显示气泡上方昵称
     item->setUserIcon(QPixmap(aiInfo ? aiInfo->_icon : QStringLiteral(":/icons/image.png")));
     auto* bubble = new TypingDotsBubble(ChatRole::Other);
     item->setWidget(bubble);
@@ -368,13 +533,14 @@ void ChatWid::showItemContextMenu(const QPoint& globalPos, ChatItemBase* item)
     }
     const QString text = item->textContent();
 
-    QMenu menu(this);
+    // 统一用 ElaMenu：原生 QMenu 不受主题控制，暗色下是一块突兀的白板
+    ElaMenu menu(this);
     QAction* copyAct = menu.addAction(QStringLiteral("复制"));
     QAction* quoteAct = menu.addAction(QStringLiteral("引用"));
     // 图片气泡没有文本：复制/引用置灰
     copyAct->setEnabled(!text.isEmpty());
     quoteAct->setEnabled(!text.isEmpty());
-    QMenu* fwdMenu = menu.addMenu(QStringLiteral("转发给"));
+    ElaMenu* fwdMenu = menu.addMenu(QStringLiteral("转发给"));
     for (auto& f : UserMgr::GetInstance()->GetChatListPerPage()) {
         QAction* a = fwdMenu->addAction(f->DisplayName());
         a->setProperty("touid", f->_uid);
@@ -448,6 +614,47 @@ void ChatWid::retrySendMessage(ChatItemBase* item)
                                              QJsonDocument(textObj).toJson(QJsonDocument::Compact));
     item->setSendStatus(0);
     _pendingMsgs.insert(msgid, item);
+
+    // 重试也是「发出消息」，与首次发送走同一套钩子通知
+    if (_user_info->_uid != -1) {
+        EventHookMgr::dispatch(QStringLiteral("onMessageSent"),
+                               QJsonObject{{QStringLiteral("to"), _user_info->_uid},
+                                           {QStringLiteral("name"), _user_info->DisplayName()},
+                                           {QStringLiteral("content"), text},
+                                           {QStringLiteral("msgid"), msgid},
+                                           {QStringLiteral("retry"), true}});
+    }
+}
+
+// chat-toolbar 挂载点：把插件 QML 控件插到工具条右侧
+void ChatWid::mountToolbarPlugins()
+{
+    const QList<WidgetPluginMgr::Entry> entries =
+        WidgetPluginMgr::instance()->entriesFor(WidgetMount::ChatToolbar);
+    if (entries.isEmpty()) {
+        return;
+    }
+    // 发送按钮在布局末尾，插到它前面
+    const int sendIdx = ui->horizontalLayout_4->indexOf(ui->send_btn);
+    int insertAt = sendIdx >= 0 ? sendIdx : ui->horizontalLayout_4->count();
+
+    for (const WidgetPluginMgr::Entry& e : entries) {
+        const PluginManifest* m = PluginMgr::GetInstance()->find(e.pluginId);
+        if (m == nullptr) {
+            continue;
+        }
+        QString error;
+        QQuickWidget* quick = WidgetPluginMgr::createQuickWidget(*m, error);
+        if (quick == nullptr) {
+            LOG_WARN("chat-toolbar 插件加载失败：" + e.pluginId.toStdString() + " → "
+                     + error.toStdString());
+            PluginMgr::GetInstance()->setLoadError(e.pluginId, error);
+            continue;
+        }
+        // 工具条高 34，插件按钮给 28x28，和旁边的 ElaToolButton 对齐
+        quick->setFixedSize(28, 28);
+        ui->horizontalLayout_4->insertWidget(insertAt++, quick);
+    }
 }
 
 void ChatWid::dragEnterEvent(QDragEnterEvent* event)
@@ -471,17 +678,24 @@ void ChatWid::dropEvent(QDropEvent* event)
     }
 }
 
-void ChatWid::appendTimeDividerIfNeeded()
+void ChatWid::appendTimeDividerIfNeeded(qint64 msgTimeMs)
 {
-    QDateTime now = QDateTime::currentDateTime();
-    if (_lastMsgTs.isValid() && _lastMsgTs.msecsTo(now) < 5 * 60 * 1000) {
-        _lastMsgTs = now;
+    // 用消息自身的时间戳判断，而不是 _lastMsgTs：
+    // _lastMsgTs 只在内存里，切会话/重进页面会被重置，导致下一条消息又插一次时间，
+    // 看起来像"随机出现时间"。以消息时间为准，同一时刻只插一次。
+    const QDateTime msgTime = (msgTimeMs > 0)
+                                  ? QDateTime::fromMSecsSinceEpoch(msgTimeMs)
+                                  : QDateTime::currentDateTime();
+
+    // 与上一条已展示的时间戳比较，5 分钟内不重复插
+    if (_lastMsgTs.isValid() && qAbs(_lastMsgTs.secsTo(msgTime)) < 5 * 60) {
+        _lastMsgTs = msgTime;
         return;
     }
-    _lastMsgTs = now;
+    _lastMsgTs = msgTime;
 
-    // 居中灰字时间分组
-    ElaText* divider = new ElaText(now.toString("HH:mm"), this);
+    // 居中灰字时间分组（保持原样式：纯灰字，无底色胶囊）
+    ElaText* divider = new ElaText(msgTime.toString("HH:mm"), this);
     divider->setWordWrap(false);
     divider->setTextPixelSize(11);
     divider->setAlignment(Qt::AlignCenter);
@@ -512,7 +726,7 @@ QVector<AiMessage> ChatWid::buildAiHistory(int endExclusive)
     return history;
 }
 
-void ChatWid::slot_ai_reply(const QString& text)
+void ChatWid::slot_ai_reply(const QString& text, const QJsonArray& uis)
 {
     removeAiPlaceholder();
     const int summaryTarget = _aiSummaryTargetUid;
@@ -527,12 +741,17 @@ void ChatWid::slot_ai_reply(const QString& text)
     if (summaryTarget != 0) {
         // 落点交给 ChatDialog 按 targetUid 记账，避免视图/记账两个真源不一致
         auto data = std::make_shared<TextChatData>(obj["msgid"].toString(), text, -1, myUid);
+        data->_uis = uis;
         emit sig_ai_summary_reply(summaryTarget, data);
         return;
     }
 
-    // 本地回环：走与服务端推送相同的处理管线（会话列表/气泡/历史一次更新）
+    // 本地回环：走与服务端推送相同的处理管线（会话列表/气泡/历史一次更新）。
+    // 回执先塞进 TextChatMsg 构造出的消息上，气泡第一次绘制就是卡片
     auto msg = std::make_shared<TextChatMsg>(-1, myUid, arr);
+    if (!uis.isEmpty() && !msg->_chat_msgs.empty()) {
+        msg->_chat_msgs.back()->_uis = uis;
+    }
     emit TcpMgr::GetInstance()->sig_text_chat_msg(msg);
 }
 
@@ -575,6 +794,7 @@ void ChatWid::regenerateAiReply()
 
 void ChatWid::paintEvent(QPaintEvent *event)
 {
+    Q_UNUSED(event);
     QStyleOption opt;
     opt.initFrom(this);
     QPainter p(this);
@@ -672,6 +892,12 @@ void ChatWid::on_send_btn_clicked()
                 pChatItem->setSendStatus(0);
                 _pendingMsgs.insert(uuidString, pChatItem);
                 connect(pChatItem, &ChatItemBase::sigRetrySend, this, &ChatWid::retrySendMessage);
+                // 事件钩子：AI 会话不算「给好友发消息」，只通知真实好友
+                EventHookMgr::dispatch(QStringLiteral("onMessageSent"),
+                                       QJsonObject{{QStringLiteral("to"), _user_info->_uid},
+                                                   {QStringLiteral("name"), _user_info->DisplayName()},
+                                                   {QStringLiteral("content"), txt_msg->_msg_content},
+                                                   {QStringLiteral("msgid"), uuidString}});
             }
         }
         else if(type == "image")
@@ -682,7 +908,9 @@ void ChatWid::on_send_btn_clicked()
         }
         else if(type == "file")
         {
-
+            // 协议暂无文件上传能力，这里只做本地展示（文件名 + 大小 + 点击打开）。
+            // 跨端不会真的传文件，所以不把路径塞进 text_array 发给服务端。
+            pBubble = new FileBubble(role, msgList[i].content);
         }
         //发送消息
         if(pBubble != nullptr)
@@ -714,6 +942,64 @@ void ChatWid::on_send_btn_clicked()
         //发送tcp请求给chat server
         emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_TEXT_CHAT_MSG_REQ, jsonData);
     }
+}
+
+void ChatWid::on_sticker_btn_clicked()
+{
+    if (StickerPluginMgr::packs().isEmpty()) {
+        ADDMSG(ElaMessageBarType::Top, "未安装表情包插件，可在插件中心启用", this, 2, 3000);
+        return;
+    }
+
+    // 弹出网格对话框，点选后把标记文本插入输入框
+    auto* dlg = new ElaDialog(this->window());
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setWindowTitle("选择表情包");
+    dlg->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
+    dlg->resize(520, 420);
+
+    auto* root = new QVBoxLayout(dlg);
+    root->setContentsMargins(16, 12, 16, 16);
+    root->setSpacing(12);
+
+    for (const StickerPack& pack : StickerPluginMgr::packs()) {
+        root->addWidget(new ElaText(pack.name, 14, dlg));
+
+        auto* grid = new QGridLayout();
+        grid->setSpacing(8);
+        int col = 0;
+        int row = 0;
+        const int perRow = 6;
+        for (const QString& path : pack.imagePaths) {
+            QPixmap pix(path);
+            if (pix.isNull()) {
+                continue;
+            }
+            auto* btn = new QToolButton(dlg);
+            btn->setFixedSize(72, 72);
+            btn->setIconSize(QSize(64, 64));
+            btn->setIcon(QIcon(pix));
+            btn->setToolTip(QFileInfo(path).fileName());
+            btn->setCursor(Qt::PointingHandCursor);
+            const QString token = StickerPluginMgr::makeToken(pack.id, QFileInfo(path).fileName());
+            connect(btn, &QToolButton::clicked, this, [this, token, dlg]() {
+                ui->chatEdit->insertPlainText(token);
+                ui->chatEdit->setFocus();
+                dlg->close();
+            });
+            grid->addWidget(btn, row, col);
+            if (++col >= perRow) {
+                col = 0;
+                ++row;
+            }
+        }
+        root->addLayout(grid);
+    }
+    root->addStretch();
+
+    dlg->show();
+    const QRect hostRect = this->window()->geometry();
+    dlg->move(hostRect.center() - dlg->rect().center());
 }
 
 void ChatWid::on_emo_btn_clicked()

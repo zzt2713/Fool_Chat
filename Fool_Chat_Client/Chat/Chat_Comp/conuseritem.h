@@ -31,6 +31,8 @@ public:
 private:
     // 在线状态点：status==1 在线，AI 恒在线，其余离线
     void updateStatus(int status);
+    // 头像 + 名字统一刷新（四个 SetInfo 重载共用）
+    void applyInfo();
 
     Ui::ConUserItem *ui;
     std::shared_ptr<UserInfo> _info;

@@ -6,6 +6,7 @@
 #include <limits>
 #include "Logger.h"
 #include "usermgr.h"
+#include "messagefilter.h"
 #include "../Chat/Chat_Comp/userdata.h"
 #include "global.h"
 
@@ -454,8 +455,34 @@ void TcpMgr::initHandlers()
             return;
         }
 
-        auto msg_ptr = std::make_shared<TextChatMsg>(jsonObj["fromuid"].toInt(),
-                                                     jsonObj["touid"].toInt(),jsonObj["text_array"].toArray());
+        const int fromUid = jsonObj["fromuid"].toInt();
+        const int toUid = jsonObj["touid"].toInt();
+
+        // 逐条过消息过滤插件：可拦截或改写内容
+        QJsonArray rawArray = jsonObj["text_array"].toArray();
+        QJsonArray filteredArray;
+        auto friendInfo = UserMgr::GetInstance()->GetFriendById(fromUid);
+        const QString fromName = friendInfo ? friendInfo->DisplayName() : QString::number(fromUid);
+
+        for (const QJsonValue& v : rawArray) {
+            QJsonObject obj = v.toObject();
+            const QString content = obj.value(QLatin1String("content")).toString();
+            const FilterResult fr = MessageFilterMgr::filter(fromUid, fromName, content);
+            if (fr.blocked) {
+                continue;   // 插件拦截，丢弃该条
+            }
+            if (!fr.replacement.isEmpty()) {
+                obj["content"] = fr.replacement;
+            }
+            filteredArray.append(obj);
+        }
+
+        // 全部被拦截时不投递，避免出现空消息
+        if (filteredArray.isEmpty()) {
+            return;
+        }
+
+        auto msg_ptr = std::make_shared<TextChatMsg>(fromUid, toUid, filteredArray);
         emit sig_text_chat_msg(msg_ptr);
     });
     // 好友列表刷新回包：合并进 UserMgr 后通知两页重建

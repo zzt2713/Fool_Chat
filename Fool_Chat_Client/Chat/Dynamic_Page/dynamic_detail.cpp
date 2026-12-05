@@ -9,6 +9,7 @@
 #include <QPainterPath>
 #include <QScrollArea>
 #include <QApplication>
+#include "uitokens.h"
 
 
 DynamicDetail::DynamicDetail(const DynamicItem& item, QWidget *parent)
@@ -41,7 +42,7 @@ void DynamicDetail::buildUI(const DynamicItem& item)
 
     // 头像
     ElaPersonPicture* avatarWidget = new ElaPersonPicture(this);
-    avatarWidget->setPictureSize(42);
+    avatarWidget->setPictureSize(40);
     if (!item.avatarPath.isEmpty()) {
         QPixmap avatar(item.avatarPath);
         if (!avatar.isNull()) {
@@ -61,12 +62,14 @@ void DynamicDetail::buildUI(const DynamicItem& item)
 
     ElaText* nameLabel = new ElaText(item.userName);
     nameLabel->setTextPixelSize(14);
-    nameLabel->setStyleSheet("font-weight: 600;");
+    nameLabel->setStyleSheet(
+        QStringLiteral("font-weight: 600; color: %1;").arg(UiTokens::qss(UITokens->text())));
     nameTimeLayout->addWidget(nameLabel);
 
     ElaText* timeLabel = new ElaText(formatTime(item.publishTime));
     timeLabel->setTextPixelSize(11);
-    timeLabel->setStyleSheet("color: rgba(128, 128, 128, 0.9);");
+    timeLabel->setStyleSheet(
+        QStringLiteral("color: %1;").arg(UiTokens::qss(UITokens->textMuted())));
     nameTimeLayout->addWidget(timeLabel);
 
     headerLayout->addLayout(nameTimeLayout);
@@ -76,7 +79,10 @@ void DynamicDetail::buildUI(const DynamicItem& item)
     _closeBtn = new ElaToolButton();
     _closeBtn->setElaIcon(ElaIconType::Xmark);
     _closeBtn->setFixedSize(28, 28);
-    _closeBtn->setStyleSheet("QToolButton { border: none; background: transparent; border-radius: 14px; } QToolButton:hover { background: rgba(128, 128, 128, 0.2); }");
+    _closeBtn->setStyleSheet(
+        QStringLiteral("QToolButton { border: none; background: transparent; border-radius: 14px; }"
+                       "QToolButton:hover { background: %1; }")
+            .arg(UiTokens::qss(UITokens->surfaceHover())));
     _closeBtn->setToolTip("关闭");
     connect(_closeBtn, &ElaToolButton::clicked, this, &DynamicDetail::accept);
     headerLayout->addWidget(_closeBtn);
@@ -86,7 +92,8 @@ void DynamicDetail::buildUI(const DynamicItem& item)
     // 分割线
     auto* sep1 = new QWidget();
     sep1->setFixedHeight(1);
-    sep1->setStyleSheet("background: rgba(128, 128, 128, 0.25);");
+    sep1->setStyleSheet(
+        QStringLiteral("background: %1;").arg(UiTokens::qss(UITokens->divider())));
     mainLayout->addWidget(sep1);
 
     // ===== 可滚动内容区域：文本 + 图片 =====
@@ -105,9 +112,11 @@ void DynamicDetail::buildUI(const DynamicItem& item)
     ElaText* contentText = new ElaText(item.content);
     contentText->setTextPixelSize(14);
     contentText->setWordWrap(true);
+    contentText->setStyleSheet(
+        QStringLiteral("color: %1;").arg(UiTokens::qss(UITokens->text())));
     contentLayout->addWidget(contentText);
 
-    // 图片网格（比卡片中显示更大，150x150）
+    // 图片网格（比条目中显示更大，150x150）
     if (!item.images.isEmpty()) {
         QWidget* imageGrid = createImageGrid(item.images);
         contentLayout->addWidget(imageGrid);
@@ -120,10 +129,11 @@ void DynamicDetail::buildUI(const DynamicItem& item)
     // 分割线
     auto* sep2 = new QWidget();
     sep2->setFixedHeight(1);
-    sep2->setStyleSheet("background: rgba(128, 128, 128, 0.25);");
+    sep2->setStyleSheet(
+        QStringLiteral("background: %1;").arg(UiTokens::qss(UITokens->divider())));
     mainLayout->addWidget(sep2);
 
-    // ===== 底部互动栏：点赞 + 评论 =====
+    // ===== 底部互动栏：点赞 =====
     auto* footerWidget = new QWidget();
     footerWidget->setStyleSheet("background: transparent;");
     footerWidget->setFixedHeight(46);
@@ -157,7 +167,7 @@ void DynamicDetail::buildUI(const DynamicItem& item)
     mainLayout->addWidget(footerWidget);
 
     // 根据内容动态计算弹框高度
-    int totalH = 12 + 42 + 12 + 1 + 16; // 头部 + 分割线 + 内容区内边距
+    int totalH = 12 + 40 + 12 + 1 + 16; // 头部 + 分割线 + 内容区内边距
     QFontMetrics fm(QFont("Microsoft YaHei", 14));
     int textH = fm.boundingRect(QRect(0, 0, 488, 10000), Qt::TextWordWrap, item.content).height();
     totalH += textH + 14;
@@ -186,7 +196,7 @@ QWidget* DynamicDetail::createImageGrid(const QList<QPixmap>& images)
         ElaText* imgLabel = new ElaText();
         imgLabel->setFixedSize(maxSize, maxSize);
         imgLabel->setScaledContents(true);
-        imgLabel->setStyleSheet("border-radius: 8px; border: 1px solid rgba(128, 128, 128, 0.25);");
+        imgLabel->setStyleSheet("border-radius: 8px;");
         QPixmap scaled = images[i].scaled(maxSize, maxSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
         imgLabel->setPixmap(scaled);
         gridLayout->addWidget(imgLabel, i / cols, i % cols);
@@ -210,6 +220,6 @@ void DynamicDetail::updateLikeLabel()
 
     _likeLabel->setText(QString("%1 点赞 %2").arg(_liked ? "♥" : "♡").arg(_item.likeCount));
     _likeLabel->setStyleSheet(_liked
-        ? "color: #e0245e; font-weight: 600;"
-        : "color: rgba(128, 128, 128, 0.9); font-weight: 400;");
+        ? QStringLiteral("color: %1; font-weight: 600;").arg(UiTokens::qss(UITokens->danger()))
+        : QStringLiteral("color: %1; font-weight: 400;").arg(UiTokens::qss(UITokens->textSecondary())));
 }

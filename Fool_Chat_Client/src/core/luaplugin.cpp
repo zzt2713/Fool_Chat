@@ -1,5 +1,6 @@
 #include "luaplugin.h"
 #include "Logger.h"
+#include "pluginapibridge.h"
 #include <QDateTime>
 #include <QFile>
 #include <QHash>
@@ -25,6 +26,29 @@ namespace {
  */
 QHash<lua_State*, std::chrono::steady_clock::time_point> g_deadlines;
 
+/** 取回 lua_State 绑定的插件对象（extraspace 存指针） */
+LuaPlugin* pluginOf(lua_State* L)
+{
+    return *static_cast<LuaPlugin**>(lua_getextraspace(L));
+}
+
+/** 把字符串结果压栈并返回 1，供各 API 统一返回 JSON 串 */
+int pushResult(lua_State* L, const QString& json)
+{
+    const QByteArray utf8 = json.toUtf8();
+    lua_pushlstring(L, utf8.constData(), static_cast<size_t>(utf8.size()));
+    return 1;
+}
+
+/** 权限不足的统一回包 */
+int denyPermission(lua_State* L, const char* api, const char* perm)
+{
+    LOG_WARN(std::string("[lua] 插件调用 ") + api + " 缺少权限 " + perm
+             + "（插件 id " + pluginOf(L)->pluginId().toStdString() + "）");
+    return pushResult(L, QStringLiteral("{\"status\":\"error\",\"reason\":\"permission denied: %1\"}")
+                             .arg(QString::fromLatin1(perm)));
+}
+
 /** 指令计数钩子：每 kHookCount 条指令触发一次，超时则抛 Lua 错误中断脚本 */
 void timeoutHook(lua_State* L, lua_Debug*)
 {
@@ -48,6 +72,18 @@ void clearDeadline(lua_State* L)
 }
 
 /**
+ * 顺延当前状态的截止时间
+ *
+ * httpGet 这类阻塞型 API 会在 C 层停留数秒，期间指令钩子不触发；
+ * 若不顺延，请求成功返回后下一次钩子会立刻判超时，把结果丢弃。
+ */
+void extendDeadline(lua_State* L, int extraMs)
+{
+    g_deadlines.insert(L, std::chrono::steady_clock::now()
+                              + std::chrono::milliseconds(extraMs));
+}
+
+/**
  * 宿主 API：app.now()
  * 返回当前本地时间的格式化字符串，供脚本做时间类工具
  */
@@ -67,6 +103,94 @@ int lua_app_log(lua_State* L)
     const char* msg = luaL_checkstring(L, 1);
     LOG_INFO(std::string("[lua] ") + msg);
     return 0;
+}
+
+/**
+ * 宿主 API：app.getFriends()
+ * 返回 {"status":"ok","data":{"total":N,"friends":[...]}}，不含备注与签名
+ */
+int lua_app_get_friends(lua_State* L)
+{
+    LuaPlugin* self = pluginOf(L);
+    if (!self->hasPermission(PluginPermission::Friends)) {
+        return denyPermission(L, "getFriends", "friends");
+    }
+    return pushResult(L, PluginApiBridge::instance()->getFriends());
+}
+
+/**
+ * 宿主 API：app.getCurrentChat()
+ * 返回当前打开的会话 uid/name 与最近 50 条消息
+ */
+int lua_app_get_current_chat(lua_State* L)
+{
+    LuaPlugin* self = pluginOf(L);
+    if (!self->hasPermission(PluginPermission::Chat)) {
+        return denyPermission(L, "getCurrentChat", "chat");
+    }
+    return pushResult(L, PluginApiBridge::instance()->getCurrentChat());
+}
+
+/**
+ * 宿主 API：app.sendMessage(uid, text)
+ * 受每分钟条数限制，返回 {"status":"ok"} 或错误
+ */
+int lua_app_send_message(lua_State* L)
+{
+    LuaPlugin* self = pluginOf(L);
+    if (!self->hasPermission(PluginPermission::Send)) {
+        return denyPermission(L, "sendMessage", "send");
+    }
+    const int uid = static_cast<int>(luaL_checkinteger(L, 1));
+    const char* text = luaL_checkstring(L, 2);
+    return pushResult(L, PluginApiBridge::instance()->sendMessage(
+                             self->pluginId(), uid, QString::fromUtf8(text)));
+}
+
+/**
+ * 宿主 API：app.queryDb(sql)
+ * 仅允许单条 SELECT，且只能查白名单表
+ */
+int lua_app_query_db(lua_State* L)
+{
+    LuaPlugin* self = pluginOf(L);
+    if (!self->hasPermission(PluginPermission::Db)) {
+        return denyPermission(L, "queryDb", "db");
+    }
+    const char* sql = luaL_checkstring(L, 1);
+    return pushResult(L, PluginApiBridge::instance()->queryDb(QString::fromUtf8(sql)));
+}
+
+/**
+ * 宿主 API：app.httpGet(url)
+ * 域名白名单来自 config.ini 的 [plugin.http]，同步返回响应体
+ */
+int lua_app_http_get(lua_State* L)
+{
+    LuaPlugin* self = pluginOf(L);
+    if (!self->hasPermission(PluginPermission::Http)) {
+        return denyPermission(L, "httpGet", "http");
+    }
+    const char* url = luaL_checkstring(L, 1);
+    const QString rsp = PluginApiBridge::instance()->httpGet(
+        self->pluginId(), QString::fromUtf8(url));
+    // 网络等待耗掉了脚本时间预算，返回后给脚本留出处理响应的时间
+    extendDeadline(L, LuaPlugin::kTimeoutMs);
+    return pushResult(L, rsp);
+}
+
+/**
+ * 宿主 API：app.toast(msg)
+ * 右上角提示条，返回 {"status":"ok"}
+ */
+int lua_app_toast(lua_State* L)
+{
+    LuaPlugin* self = pluginOf(L);
+    if (!self->hasPermission(PluginPermission::Toast)) {
+        return denyPermission(L, "toast", "toast");
+    }
+    const char* msg = luaL_checkstring(L, 1);
+    return pushResult(L, PluginApiBridge::instance()->toast(QString::fromUtf8(msg)));
 }
 
 /** 读取脚本文件全部内容 */
@@ -154,6 +278,7 @@ QJsonValue luaTableToJson(lua_State* L, int index)
 
 LuaPlugin::LuaPlugin(const PluginManifest& manifest)
     : _manifest(manifest)
+    , _permissions(manifest.permissions)
 {
 }
 
@@ -173,7 +298,26 @@ void LuaPlugin::registerHostApi()
     lua_setfield(_L, -2, "now");
     lua_pushcfunction(_L, lua_app_log);
     lua_setfield(_L, -2, "log");
+    // 数据类 API 无论是否授权都注册，未声明权限时调用返回 permission denied，
+    // 便于脚本侧看到明确原因而不是「attempt to call a nil value」
+    lua_pushcfunction(_L, lua_app_get_friends);
+    lua_setfield(_L, -2, "getFriends");
+    lua_pushcfunction(_L, lua_app_get_current_chat);
+    lua_setfield(_L, -2, "getCurrentChat");
+    lua_pushcfunction(_L, lua_app_send_message);
+    lua_setfield(_L, -2, "sendMessage");
+    lua_pushcfunction(_L, lua_app_query_db);
+    lua_setfield(_L, -2, "queryDb");
+    lua_pushcfunction(_L, lua_app_http_get);
+    lua_setfield(_L, -2, "httpGet");
+    lua_pushcfunction(_L, lua_app_toast);
+    lua_setfield(_L, -2, "toast");
     lua_setglobal(_L, "app");
+}
+
+bool LuaPlugin::hasPermission(const QString& name) const
+{
+    return _permissions.contains(name, Qt::CaseInsensitive);
 }
 
 bool LuaPlugin::load(QString& error)
@@ -183,6 +327,8 @@ bool LuaPlugin::load(QString& error)
         error = QStringLiteral("创建 Lua 状态失败");
         return false;
     }
+    // 把 this 存进 extraspace，C 函数里据此取插件 id 与权限
+    *static_cast<LuaPlugin**>(lua_getextraspace(_L)) = this;
 
     // 先打开全部标准库，再从全局表移除危险项
     // 不用 luaL_requiref 逐个注册：它依赖 package.loaded，而 package 库此时可能未就绪

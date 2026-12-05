@@ -2,30 +2,21 @@
 #include "tcpmgr.h"
 #include "../../src/core/global.h"
 #include "listitembase.h"
+#include "listitemdelegate.h"
 #include "ElaTheme.h"
 #include <QRandomGenerator>
 #include <QLabel>
 #include "conuseritem.h"
 #include "grouptipitem.h"
-
-namespace {
-// 分组条背景随主题：亮色浅灰条、暗色深灰条（写死 #eaeaea 暗黑下是刺眼白条）
-void BindGroupTipBackground(QWidget* w)
-{
-    auto apply = [w](ElaThemeType::ThemeMode mode) {
-        const QString bg = (mode == ElaThemeType::Dark) ? QStringLiteral("#2B2B2B")
-                                                        : QStringLiteral("#eaeaea");
-        w->setStyleSheet(QStringLiteral("background-color: %1; border: none;").arg(bg));
-    };
-    apply(eTheme->getThemeMode());
-    QObject::connect(eTheme, &ElaTheme::themeModeChanged, w, apply);
-}
-} // namespace
+#include "uitokens.h"
 
 ContactUserList::ContactUserList(QWidget *parent):QListWidget(parent),_load_pending(false)
 {
     this->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     this->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // 条目背景（选中主色淡底 / 悬停淡底）由委托统一绘制
+    setItemDelegate(new ListItemDelegate(this));
+    setMouseTracking(true);
     // 安装事件过滤器
     this->viewport()->installEventFilter(this);
 
@@ -61,12 +52,22 @@ ContactUserList::ContactUserList(QWidget *parent):QListWidget(parent),_load_pend
     // 空列表占位提示（AI 入口恒在，好友区为空时仍提示）
     _emptyLabel = new QLabel("暂无更多联系人，点击右上角添加好友", this->viewport());
     _emptyLabel->setAlignment(Qt::AlignCenter);
-    _emptyLabel->setStyleSheet("color: rgba(128, 128, 128, 0.9); font-size: 14px;");
     _emptyLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+        viewport()->update();
+    });
     connect(model(), &QAbstractItemModel::rowsInserted, this, [this]() { updateEmptyLabel(); });
     connect(model(), &QAbstractItemModel::rowsRemoved, this, [this]() { updateEmptyLabel(); });
     updateEmptyLabel();
     }
+
+void ContactUserList::applyThemeStyle()
+{
+    _emptyLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 12px;").arg(UiTokens::qss(UITokens->textSecondary())));
+}
 
 void ContactUserList::updateEmptyLabel()
 {
@@ -153,18 +154,7 @@ void ContactUserList::addContactUserList()
     this->addItem(ai_item);
     this->setItemWidget(ai_item, ai_wid);
 
-    auto * groupTip = new GroupTipItem();
-    groupTip->setAttribute(Qt::WA_StyledBackground, true);
-    BindGroupTipBackground(groupTip);
-
-    QListWidgetItem *item = new QListWidgetItem;
-    item->setSizeHint(groupTip->sizeHint());
-    this->addItem(item);
-    this->setItemWidget(item, groupTip);
-    // 保持不可选中状态
-    item->setFlags(item->flags() & ~Qt::ItemIsSelectable);
-
-    // 添加新的朋友条目
+    // 添加新的朋友条目（带图标的功能入口，不需要额外分组条）
     _add_friend_item = new ConUserItem();
     _add_friend_item->setObjectName("new_friend_item");
     _add_friend_item->addNewFriend();
@@ -175,11 +165,12 @@ void ContactUserList::addContactUserList()
     this->addItem(add_item);
     this->setItemWidget(add_item, _add_friend_item);
 
+    // 联系人分组：可折叠，折叠时隐藏后续好友条目
     auto * groupCon = new GroupTipItem();
     groupCon->SetGroupTip(tr("联系人"));
-
+    groupCon->SetCollapsible(true);
+    groupCon->SetExpanded(true);
     groupCon->setAttribute(Qt::WA_StyledBackground, true);
-    BindGroupTipBackground(groupCon);
 
     _groupitem = new QListWidgetItem;
     _groupitem->setSizeHint(groupCon->sizeHint());
@@ -187,6 +178,8 @@ void ContactUserList::addContactUserList()
     this->setItemWidget(_groupitem, groupCon);
     // 保持不可选中状态
     _groupitem->setFlags(_groupitem->flags() & ~Qt::ItemIsSelectable);
+    _groupTip = groupCon;
+    connect(groupCon, &GroupTipItem::sigClicked, this, &ContactUserList::slot_toggle_contacts_group);
 
     auto con_list = UserMgr::GetInstance()->GetConListPerPage();
     for(auto& con_ele : con_list){
@@ -197,25 +190,51 @@ void ContactUserList::addContactUserList()
         this->addItem(item);
         this->setItemWidget(item,con_user_wid);
         con_user_wid->SetItemType(ListItemType::CONTACT_USER_ITEM);
+        _contactRows.append(item);
     }
+    updateGroupCount();
     // 初始页插入后必须推进游标，否则首次触底 loadMoreConUser 会再取同一页造成重复
     UserMgr::GetInstance()->UpdateContactLoadedCount();
+}
 
-    // 模拟联系人
-    // for(int i = 0; i < 13; i++){
-    //     int randomValue = QRandomGenerator::global()->bounded(100);
-    //     int str_i = randomValue % str.size();
-    //     int head_i = randomValue % head.size();
-    //     int name_i = randomValue % name.size();
+// 分组条右侧显示好友总数（折叠后也能看到有多少人）
+void ContactUserList::updateGroupCount()
+{
+    if (_groupTip != nullptr) {
+        _groupTip->SetCount(QString::number(_contactRows.size()));
+    }
+}
 
-    //     auto *con_user_wid = new ConUserItem();
-    //     con_user_wid->SetInfo(0, name[name_i], head[head_i]);
-    //     QListWidgetItem *item = new QListWidgetItem;
-    //     item->setSizeHint(con_user_wid->sizeHint());
-    //     this->addItem(item);
-    //     this->setItemWidget(item, con_user_wid);
-    //     con_user_wid->SetItemType(ListItemType::CONTACT_USER_ITEM);
-    // }
+void ContactUserList::slot_toggle_contacts_group()
+{
+    _contactsExpanded = !_contactsExpanded;
+    _groupTip->SetExpanded(_contactsExpanded);
+    for (QListWidgetItem* row : _contactRows) {
+        row->setHidden(!_contactsExpanded);
+    }
+}
+
+// 新增好友条目挂到联系人分组下（折叠状态下保持隐藏）
+void ContactUserList::insertContactRow(QListWidgetItem* item)
+{
+    _contactRows.append(item);
+    item->setHidden(!_contactsExpanded);
+    updateGroupCount();
+}
+
+void ContactUserList::addContactItem(std::shared_ptr<FriendInfo> friend_info)
+{
+    if (friend_info == nullptr || hasItemForUid(friend_info->_uid)) {
+        return;
+    }
+    auto* wid = new ConUserItem();
+    wid->SetInfo(friend_info);
+    wid->SetItemType(ListItemType::CONTACT_USER_ITEM);
+    auto* item = new QListWidgetItem;
+    item->setSizeHint(wid->sizeHint());
+    this->addItem(item);
+    this->setItemWidget(item, wid);
+    insertContactRow(item);
 }
 
 void ContactUserList::slot_item_clicked(QListWidgetItem *item)
@@ -260,27 +279,16 @@ void ContactUserList::slot_add_auth_firend(std::shared_ptr<AuthInfo> auth_info)
         return;
     }
 
-    // 在 groupitem 之后插入新项
-    // int randomValue = QRandomGenerator::global()->bounded(100); // 生成0到99之间的随机整数
-    // int str_i = randomValue%str.size();
-    // int head_i = randomValue%head.size();
-
-    // // 测试使用随机头像
-    // auth_info->_icon = head[head_i];
-
     auto *con_user_wid = new ConUserItem();
     con_user_wid->SetInfo(auth_info);
     QListWidgetItem *item = new QListWidgetItem;
-    //qDebug()<<"chat_user_wid sizeHint is " << chat_user_wid->sizeHint();
     item->setSizeHint(con_user_wid->sizeHint());
 
-    // 获取 groupitem 的索引
+    // 获取 groupitem 的索引，插到分组头之后（折叠时保持隐藏）
     int index = this->row(_groupitem);
-    // 在 groupitem 之后插入新项
     this->insertItem(index + 1, item);
-
     this->setItemWidget(item, con_user_wid);
-
+    insertContactRow(item);
 }
 
 void ContactUserList::slot_auth_rsp(std::shared_ptr<AuthRsp> auth_rsp)
@@ -289,25 +297,19 @@ void ContactUserList::slot_auth_rsp(std::shared_ptr<AuthRsp> auth_rsp)
     if(isFriend || hasItemForUid(auth_rsp->_uid)){
         return;
     }
-    // 在 groupitem 之后插入新项
-    // int randomValue = QRandomGenerator::global()->bounded(100); // 生成0到99之间的随机整数
-    // int str_i = randomValue%str.size();
-    // int head_i = randomValue%head.size();
 
     auto *con_user_wid = new ConUserItem();
     // AuthRsp 重载携带备注（back），三参版会把备注丢掉
     con_user_wid->SetInfo(auth_rsp);
 
     QListWidgetItem *item = new QListWidgetItem;
-    //qDebug()<<"chat_user_wid sizeHint is " << chat_user_wid->sizeHint();
     item->setSizeHint(con_user_wid->sizeHint());
 
-    // 获取 groupitem 的索引
+    // 获取 groupitem 的索引，插到分组头之后（折叠时保持隐藏）
     int index = this->row(_groupitem);
-    // 在 groupitem 之后插入新项
     this->insertItem(index + 1, item);
-
     this->setItemWidget(item, con_user_wid);
+    insertContactRow(item);
 }
 
 
@@ -326,7 +328,9 @@ void ContactUserList::slot_remove_contact_user(int uid)
         if (widget) {
             widget->deleteLater();
         }
+        _contactRows.removeOne(item);
         delete takeItem(row);
+        updateGroupCount();
         return;
     }
 }

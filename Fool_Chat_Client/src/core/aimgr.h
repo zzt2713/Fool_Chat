@@ -54,9 +54,9 @@ public:
 
     /**
      * 注册一个 AI 工具，插件在启动时调用
-     * 同名工具会被覆盖，便于插件热替换实现
+     * 同名工具会被拒绝并记日志，返回 false；热替换需先 unregisterTool
      */
-    void registerTool(const AiTool& tool);
+    bool registerTool(const AiTool& tool);
     /** 注销工具，插件卸载或禁用时调用 */
     void unregisterTool(const QString& name);
     /** 当前已注册的工具名列表，供插件中心展示 */
@@ -64,7 +64,10 @@ public:
 
 signals:
     void sig_ai_chunk(const QString& delta);  // 流式增量片段（闲聊路径）
-    void sig_ai_reply(const QString& text);   // 最终自然语言回复（工具调用完成后）
+    // 最终自然语言回复（工具调用完成后）
+    // uis 为本轮工具回执声明的界面描述（每项 {"kind":...,"data":{...}}），
+    // 接收方据此把这条回复渲染成界面级回执卡；为空则按普通文本渲染
+    void sig_ai_reply(const QString& text, const QJsonArray& uis);
     void sig_ai_error(const QString& reason); // 失败原因（不含任何密钥信息）
     void sig_window_op(const QString& op, const QString& arg); // open_page / window_minimize / window_center
 
@@ -101,6 +104,7 @@ private:
     QMap<QString, AiTool> _tools;
 
     QVector<AiMessage> _messages; // 本轮请求累计（system+history+user+工具往返）
+    QJsonArray _toolUis;          // 本轮工具回执里声明的界面描述，finishReply 时随回复一起发出
     bool _busy = false;           // 单发锁
     bool _toolsUnsupported = false; // 进程内记忆：接口不认 tools
     bool _degradeExecuted = false;  // 降级模式已执行过一次工具

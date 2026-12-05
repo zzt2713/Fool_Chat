@@ -1,5 +1,13 @@
 * {
-    font-family: "Microsoft YaHei"; /* 全局字体，下方规则不再重复声明 */
+    /* 与 Ela 内部 setFamily("Microsoft YaHei UI") 保持一致，否则字形有差异 */
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+
+/* 只有纯图标控件才用图标字体；
+   ElaPushButton / ElaToolButton / ElaToggleSwitch 会显示中文，
+   套图标字体会导致中文回退到系统字体，与其他控件字形不一致 */
+ElaIconButton, ElaIcon {
+    font-family: "ElaAwesome";
 }
 
 /* =======================================================
@@ -180,10 +188,27 @@ QPushButton#getCode:disabled {
    列表条目统一状态（聊天/联系人/搜索/通知四表通用）
    hover 浅灰、选中冷灰、失焦选中变淡、圆角 6px
    ======================================================= */
-#chat_user_list, #con_user_list, #search_list, #Msg_Notice {
+/* 列表控件本体一律透明：条目底色由 ListItemDelegate 按主题绘制，
+   这里若不给规则，Qt 会用默认的浅色底，深色主题下就是一块白板 */
+#chat_user_list, #con_user_list, #search_list, #Msg_Notice,
+QListWidget#apply_friend_list, QListWidget#setting_section_list {
     background-color: transparent;
     border: none;
     outline: none;
+}
+
+QListWidget#apply_friend_list::item {
+    background-color: transparent;
+    border: none;
+    outline: none;
+}
+
+QListWidget#apply_friend_list::item:hover {
+    background-color: rgba(128, 128, 128, 0.12);
+}
+
+QListWidget#apply_friend_list::item:selected {
+    background-color: transparent;
 }
 
 #chat_user_list::item, #con_user_list::item, #search_list::item, #Msg_Notice::item {
@@ -204,23 +229,21 @@ QPushButton#getCode:disabled {
     background-color: rgba(128, 128, 128, 0.18);
 }
 
+/* 选中态由 ChatUserList / ContactUserList 自己按 token 绘制（主色淡底 + 主色描边），
+   这里只保留兜底背景，避免全局灰盖掉页面自绘的选中色 */
 #chat_user_list::item:selected, #con_user_list::item:selected,
 #search_list::item:selected, #Msg_Notice::item:selected {
-    background-color: rgba(128, 128, 128, 0.22);
-    color: #1f1f1f;
+    background-color: transparent;
 }
 
-/* 选中但列表失去焦点：稍淡 */
 #chat_user_list::item:selected:!active, #con_user_list::item:selected:!active,
 #search_list::item:selected:!active, #Msg_Notice::item:selected:!active {
-    background-color: rgba(128, 128, 128, 0.14);
-    color: #1f1f1f;
+    background-color: transparent;
 }
 
-/* 选中后鼠标悬停：保持选中色不跳变 */
 #chat_user_list::item:selected:hover, #con_user_list::item:selected:hover,
 #search_list::item:selected:hover, #Msg_Notice::item:selected:hover {
-    background-color: rgba(128, 128, 128, 0.22);
+    background-color: rgba(128, 128, 128, 0.12);
 }
 
 /* 通知列表条目内部不加内边距 */
@@ -243,22 +266,20 @@ LoadingDlg {
 }
 
 #title_lb {
-    font-size: 18px;
+    font-size: 15px;
+    font-weight: 600;
 }
 
 #chatEdit {
     background: transparent;
     border: none;
-    font-size: 18px;
-    padding: 5px;
+    font-size: 14px;
+    padding: 4px 2px;
 }
 
 #tool_wid {
     background: transparent;
-    border-top: 1px solid rgba(128, 128, 128, 0.35);
-    border-left: none;
-    border-right: none;
-    border-bottom: none;
+    border: none;
 }
 
 #chat_data_list, #chat_bg, #chat_area {
@@ -269,24 +290,22 @@ LoadingDlg {
 /* 气泡上方用户名 */
 #chat_user_name {
     color: rgb(153, 153, 153);
-    font-size: 14px;
+    font-size: 12px;
 }
 
-/* 聊天列表条目文字 */
+/* 聊天列表条目文字（颜色由 ChatUseritem 按 token 绑定，这里只管字号/字重） */
 #user_chat_lib {
-    color: rgba(128, 128, 128, 0.9);
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 400;
 }
 
 #user_name {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
 }
 
 #time_wid, #time_lb {
-    color: rgba(140, 140, 140, 0.9);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 400;
 }
 
@@ -425,47 +444,43 @@ QWidget#scrollcontent {
 /* =======================================================
    好友申请列表条目
    ======================================================= */
+/* 文字颜色由 ApplyFriendItem 按 token 绑定，这里只留字号 */
 #user_name_lb {
-    color: rgb(0, 0, 0);
-    font-size: 16px;
-    font-weight: normal;
+    font-size: 14px;
+    font-weight: 500;
 }
 
 ApplyFriendItem {
     background-color: transparent;
-    border-bottom: 2px solid #dbd9d9;
+    border: none;
 }
 
 ApplyFriendItem #user_chat_lb {
-    color: #a2a2a2;
-    font-size: 14px;
-}
-
-#already_add_lb, #msg_lb {
-    color: rgb(153, 153, 153);
     font-size: 12px;
 }
 
-/* 分组标签栏（新的朋友、联系人） */
+#already_add_lb, #msg_lb {
+    font-size: 12px;
+}
+
+/* 分组标签栏（新的朋友、联系人）—— 背景由 GroupTipItem 按 token 绑定 */
 #GroupTipItem {
-    background-color: #eaeaea;
     border: none;
 }
 
 #GroupTipItem ElaText {
-    color: #2e2f30;
     font-size: 12px;
     border: none;
 }
 
 #new_friend_item {
-    border-bottom: 1px solid #eaeaea;
+    border: none;
 }
 
 /* 好友申请页标题 */
 #friend_apply_lb {
-    font-size: 18px;
-    font-weight: normal;
+    font-size: 16px;
+    font-weight: 600;
 }
 
 /* =======================================================
@@ -473,25 +488,25 @@ ApplyFriendItem #user_chat_lb {
    ======================================================= */
 NoticeItem {
     background-color: transparent;
-    border-bottom: 2px solid rgba(128, 128, 128, 0.25);
-    min-height: 80px;
-    max-height: 80px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+    min-height: 76px;
+    max-height: 76px;
     outline: none;
 }
 
 NoticeItem #user_name_lb {
-    font-size: 16px;
+    font-size: 13px;
     font-weight: 500;
 }
 
 NoticeItem #msg_lb {
-    color: rgba(128, 128, 128, 0.85);
-    font-size: 12px;
+    color: rgba(128, 128, 128, 0.9);
+    font-size: 11px;
 }
 
 NoticeItem #icon_lb {
-    border-radius: 25px;
-    background-color: rgba(128, 128, 128, 0.2);
+    border-radius: 8px;
+    background-color: rgba(128, 128, 128, 0.12);
 }
 
 NoticeItem ClickedOnceLabel#close_lb {
@@ -524,28 +539,49 @@ QCheckBox#rememberCheck:hover {
 /* =======================================================
    下拉菜单 / 右键菜单统一（白底圆角 + 浅蓝悬停）
    ======================================================= */
-QMenu {
+/* =======================================================
+   菜单
+   ElaMenu（objectName=ElaMenu）完全自绘：浮层背景、圆角、悬停态都在
+   paintEvent 里画。任何 QMenu 规则都会盖掉它的自绘结果，让菜单变成
+   一片没有底色的纯文字，所以这里必须用 :not() 把 ElaMenu 排除掉。
+   ======================================================= */
+QMenu:not(#ElaMenu) {
     background-color: #ffffff;
     border: 1px solid #DCDFE6;
     border-radius: 6px;
     padding: 4px 0;
 }
 
-QMenu::item {
+QMenu:not(#ElaMenu)::item {
     padding: 6px 24px;
     color: #606266;
     background: transparent;
 }
 
-QMenu::item:selected {
+QMenu:not(#ElaMenu)::item:selected {
     background-color: #ecf5ff;
     color: #409EFF;
 }
 
-QMenu::separator {
+QMenu:not(#ElaMenu)::separator {
     height: 1px;
     background: #EBEEF5;
     margin: 4px 8px;
+}
+
+/* =======================================================
+   Tooltip —— 系统默认在深色下是一块生硬的黑底方角，
+   这里统一成浅色底 + 细描边 + 圆角，与整体风格一致
+   ======================================================= */
+/* 注意：不要给 QToolTip 设 border-radius。
+   tooltip 是顶层无边框窗口，设圆角后 Qt 不会做透明区域擦除，
+   圆角外的角落会被系统填充成黑色（就是那个突兀的黑框）。 */
+QToolTip {
+    background-color: #ffffff;
+    color: #303133;
+    border: 1px solid #DCDFE6;
+    padding: 5px 9px;
+    font-size: 12px;
 }
 
 /* 通知条目 ✓ 已读按钮 */

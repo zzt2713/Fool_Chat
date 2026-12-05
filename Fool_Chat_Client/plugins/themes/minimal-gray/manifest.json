@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.theme.minimal-gray",
+  "name": "极简灰",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "中性灰配色，简洁商务风",
+  "type": "theme",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": true
+}

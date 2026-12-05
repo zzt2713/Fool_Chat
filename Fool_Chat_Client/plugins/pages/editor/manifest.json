@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.page.editor",
+  "name": "代码编辑器",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "内置代码编辑器与脚本运行环境，支持多语言语法高亮",
+  "type": "page",
+  "builtin": true,
+  "defaultEnabled": false,
+  "minAppVersion": "1.0.0"
+}

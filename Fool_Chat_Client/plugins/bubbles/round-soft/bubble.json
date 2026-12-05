@@ -1,0 +1,25 @@
+{
+  "name": "圆润气泡",
+  "light": {
+    "other": {
+      "background": "#FFFFFF",
+      "textColor": "#1A1A1A",
+      "radius": 18,
+      "radiusCorners": { "topLeft": 18, "topRight": 18, "bottomLeft": 4, "bottomRight": 18 },
+      "paddingX": 13,
+      "paddingY": 9
+    },
+    "self": {
+      "background": "#4C9BFF",
+      "textColor": "#FFFFFF",
+      "radius": 18,
+      "radiusCorners": { "topLeft": 18, "topRight": 18, "bottomLeft": 18, "bottomRight": 4 },
+      "paddingX": 13,
+      "paddingY": 9
+    }
+  },
+  "dark": {
+    "other": { "background": "#3C3C3C", "textColor": "#FFFFFF" },
+    "self": { "background": "#2E5F8F", "textColor": "#FFFFFF" }
+  }
+}

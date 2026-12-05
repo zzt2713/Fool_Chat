@@ -1,0 +1,10 @@
+{
+  "id": "com.foolchat.wallpaper.picsum",
+  "name": "Picsum 图集",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "Lorem Picsum 提供的随机摄影图，支持按用途筛选",
+  "type": "wallpaper",
+  "entry": "source.json",
+  "minAppVersion": "1.0.0"
+}

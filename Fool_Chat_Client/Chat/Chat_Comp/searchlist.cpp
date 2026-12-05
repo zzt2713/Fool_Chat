@@ -164,10 +164,9 @@ void SearchList::slot_user_search(std::shared_ptr<SearchInfo> si)
             return;
         }
 
-        // 查询到已经是好友 todo...
+        // 已经是好友：不弹「添加好友」对话框，直接跳到与他的会话
         bool bExist = UserMgr::GetInstance()->CheckFriendById(si->_uid);
         if (bExist){
-            // 已经是好友了，跳转好友界面 todo...
             emit sig_jump_chat_item(si);
             return;
         }

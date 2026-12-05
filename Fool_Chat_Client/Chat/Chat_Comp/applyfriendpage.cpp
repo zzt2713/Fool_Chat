@@ -4,8 +4,11 @@
 #include "../../src/core/usermgr.h"
 #include "applyfrienditem.h"
 #include "applyfriend.h"
+#include "../Chat_Comp/themedtext.h"
+#include "../../src/core/uitokens.h"
 #include <QPaintEvent>
 #include <QStyleOption>
+#include <QAbstractItemView>
 #include <QRandomGenerator>
 #include <QPainter>
 #include "authenfriend.h"
@@ -15,6 +18,18 @@ ApplyFriendPage::ApplyFriendPage(QWidget *parent)
     , ui(new Ui::ApplyFriendPage)
 {
     ui->setupUi(this);
+    // 申请列表是只读展示：「同意」走条目内的按钮，列表自身不允许选中/获得焦点，
+    // 否则 QListWidget 会把第一行画成选中态（灰底），看起来像"默认选中"。
+    ui->apply_friend_list->setSelectionMode(QAbstractItemView::NoSelection);
+    ui->apply_friend_list->setFocusPolicy(Qt::NoFocus);
+    ui->friend_apply_lb->setTextPixelSize(15);
+    ui->apply_count_lb->setTextPixelSize(11);
+    BindTextToTheme(ui->friend_apply_lb);
+    BindMutedTextToTheme(ui->apply_count_lb);
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+    });
     connect(ui->apply_friend_list, &ApplyFriendList::sig_show_search, this, &ApplyFriendPage::sig_show_search);
     loadApplyList();
     //接受tcp传递的authrsp信号处理
@@ -56,9 +71,11 @@ void ApplyFriendPage::AddNewApply(std::shared_ptr<AddFriendApply> apply)
     item->setFlags(item->flags() & ~Qt::ItemIsEnabled & ~Qt::ItemIsSelectable);
     ui->apply_friend_list->insertItem(0,item);
     ui->apply_friend_list->setItemWidget(item, apply_item);
+    ui->apply_friend_list->syncItemWidths();
     apply_item->ShowAddBtn(true);
     // 登记待处理条目：同意成功后才能按 uid 找到它更新为"已同意"
     _unauth_items[apply_info->_uid] = apply_item;
+    refreshCount();
     //收到审核好友信号
     connect(apply_item, &ApplyFriendItem::sig_auth_friend, [this](std::shared_ptr<ApplyInfo> apply_info) {
                auto* authFriend = new AuthenFriend(this);
@@ -68,8 +85,31 @@ void ApplyFriendPage::AddNewApply(std::shared_ptr<AddFriendApply> apply)
     });
 }
 
+// 标题条底色 + 申请数文案
+void ApplyFriendPage::applyThemeStyle()
+{
+    // 壁纸环境：标题条透明，只留一条淡分割线
+    QColor line = UITokens->divider();
+    line.setAlpha(90);
+    ui->friend_apply_wid->setAttribute(Qt::WA_StyledBackground, true);
+    ui->friend_apply_wid->setStyleSheet(
+        QStringLiteral("QWidget#friend_apply_wid { background: transparent;"
+                       " border-bottom: 1px solid %1; }")
+            .arg(UiTokens::qss(line)));
+    refreshCount();
+}
+
+// 右上角显示待处理申请数（无待处理则隐藏）
+void ApplyFriendPage::refreshCount()
+{
+    const int pending = static_cast<int>(_unauth_items.size());
+    ui->apply_count_lb->setText(pending > 0 ? QString("%1 条待处理").arg(pending) : QString());
+    ui->apply_count_lb->setVisible(pending > 0);
+}
+
 void ApplyFriendPage::paintEvent(QPaintEvent *event)
 {
+    Q_UNUSED(event);
     QStyleOption opt;
     opt.initFrom(this);
     QPainter p(this);
@@ -91,6 +131,7 @@ void ApplyFriendPage::loadApplyList()
         item->setFlags(item->flags() & ~Qt::ItemIsEnabled & ~Qt::ItemIsSelectable);
         ui->apply_friend_list->insertItem(0,item);
         ui->apply_friend_list->setItemWidget(item, apply_item);
+        ui->apply_friend_list->syncItemWidths();
         if(apply->_status){
             apply_item->ShowAddBtn(false);
         }else{
@@ -107,6 +148,7 @@ void ApplyFriendPage::loadApplyList()
                        authFriend->show();
         });
     }
+    refreshCount();
 
     // 模拟假数据，创建QListWidgetItem，并设置自定义的widget
     // for(int i = 0; i < 13; i++){
@@ -169,6 +211,7 @@ void ApplyFriendPage::markApplyAccepted(int uid)
         }
     }
     _unauth_items.erase(uid);
+    refreshCount();
 }
 
 void ApplyFriendPage::ReloadApplyList()

@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.theme.ocean-blue",
+  "name": "海洋蓝",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "深蓝冷色调，适合长时间使用",
+  "type": "theme",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": true
+}

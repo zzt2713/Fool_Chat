@@ -57,23 +57,37 @@ QVector<ImageSource> readPluginSources(const PluginManifest& manifest)
 }
 } // namespace
 
+namespace {
+QVector<ImageSource> g_allCache;
+bool g_allCacheValid = false;
+} // namespace
+
 QVector<ImageSource> ImageSources::all()
 {
-    QVector<ImageSource> out = builtin();
+    // 结果缓存：同一轮逻辑里 providers()/find()/byProvider() 会反复调用，
+    // 每次重扫插件目录既慢又放大调用栈
+    if (g_allCacheValid) {
+        return g_allCache;
+    }
 
+    QVector<ImageSource> out = builtin();
     auto mgr = PluginMgr::GetInstance();
     for (const PluginManifest& m : mgr->plugins()) {
-        if (m.type != PluginType::Wallpaper) {
-            continue;
-        }
-        LOG_INFO("[wallpaper-plugin] id=" + m.id.toStdString()
-                 + " enabled=" + (m.enabled ? "1" : "0"));
-        if (!m.enabled) {
+        if (m.type != PluginType::Wallpaper || !m.enabled) {
             continue;
         }
         out += readPluginSources(m);
     }
-    return out;
+
+    g_allCache = out;
+    g_allCacheValid = true;
+    return g_allCache;
+}
+
+void ImageSources::invalidateCache()
+{
+    g_allCacheValid = false;
+    g_allCache.clear();
 }
 
 ImageSource ImageSources::find(const QString& id)

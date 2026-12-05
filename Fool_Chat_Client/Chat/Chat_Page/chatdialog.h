@@ -39,6 +39,8 @@ private:
 
     void handleGlobalMousePress(QMouseEvent *);
     void ShowSearch(bool bsearch);
+    // 会话栏/主区底色按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
     void SetSelectChatItem(int uid = 0);
     void SetSelectChatPage(int uid = 0);
     void loadMoreChatUser();
@@ -67,6 +69,8 @@ public:
     // 本地追加一条通话系统消息（拒接/通话时长），不走网络：
     // 模型 + 会话列表预览 + 当前打开的聊天页同步更新
     void AppendLocalCallMsg(int peerUid, bool fromSelf, const QString& text);
+    // 插件发消息：走与服务端相同的回显管线，好友不存在返回 false
+    bool sendTextToFriend(int peerUid, const QString& text);
     // AI 总结回包：历史/预览按 targetUid 记账，气泡仅目标会话打开时插入
     void slot_ai_summary_reply(int targetUid, std::shared_ptr<TextChatData> msg);
 

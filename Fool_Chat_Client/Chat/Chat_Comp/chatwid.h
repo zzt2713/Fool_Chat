@@ -6,10 +6,12 @@
 #include "ElaEmojiPicker.h"
 #include "userdata.h"
 #include "aimgr.h"
+#include <QJsonArray>
 
 class ChatItemBase;
 class TextBubble;
 class QTimer;
+class QSplitter;
 
 namespace Ui {
 class ChatWid;
@@ -40,6 +42,11 @@ private:
     int _aiSummaryTargetUid{0};           // AI 总结目标会话 uid（0=非总结请求，回复走 AI 会话回环）
     QDateTime _lastMsgTs;                 // 上一条消息时间（>5min 插时间分组）
     QMap<QString, QPointer<ChatItemBase>> _pendingMsgs; // msgid → 发送中气泡（送达状态）
+    QSplitter* _chatSplitter{nullptr};    // 消息流 / 输入区之间的可拖拽分隔条
+    QWidget* _splitterGrip{nullptr};      // 分隔条里常显的小胶囊把手
+
+    // 头部/工具条/发送区底色与分割线按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
 
     void appendAiPlaceholder();
     void removeAiPlaceholder();
@@ -55,8 +62,11 @@ private:
     void showItemContextMenu(const QPoint& globalPos, ChatItemBase* item);
     // 失败消息重试
     void retrySendMessage(ChatItemBase* item);
+    // chat-toolbar 挂载点：把插件 QML 控件插到工具条右侧
+    void mountToolbarPlugins();
     // 距上一条超过 5 分钟时插入时间分组
-    void appendTimeDividerIfNeeded();
+    // msgTimeMs 为消息自身时间戳（<=0 时退回当前时间）
+    void appendTimeDividerIfNeeded(qint64 msgTimeMs = -1);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -66,8 +76,10 @@ protected:
 private slots:
     void on_send_btn_clicked();
     void on_emo_btn_clicked();
+    void on_sticker_btn_clicked();
     // AI 管理器回调：先清占位，再走本地回环管线
-    void slot_ai_reply(const QString& text);
+    // 工具回执的界面描述随回复一起到达，构造消息时直接带上
+    void slot_ai_reply(const QString& text, const QJsonArray& uis);
     void slot_ai_error(const QString& reason);
 
 signals:

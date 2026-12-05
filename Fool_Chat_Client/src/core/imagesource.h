@@ -37,6 +37,9 @@ const QVector<ImageSource>& builtin();
  */
 QVector<ImageSource> all();
 
+/** 插件启停后调用，使 all() 的缓存失效 */
+void invalidateCache();
+
 /** 按 id 查找，找不到返回默认项 */
 ImageSource find(const QString& id);
 

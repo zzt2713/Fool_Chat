@@ -12,6 +12,8 @@
 
 #include "ElaWindow.h"
 #include "ElaSuggestBox.h"
+#include <QPointer>
+#include <QSet>
 #include <QSystemTrayIcon>
 #include "Chat_Comp/chatuseritem.h"
 #include "Setting_Page/f_setting.h"
@@ -26,6 +28,8 @@
 
 class AboutPage;
 class NotifyPopup;
+class ShortcutPluginMgr;
+class BlogPage;
 
 class C_Window:public ElaWindow
 {
@@ -43,6 +47,16 @@ private:
     void initGropMember();    //群成员显示   todo...
     void initGropAnnouncement(); // 群公告显示   todo...
     void initNav(); // 左侧导航
+    // 事件钩子插件：把应用内事件分发给 Lua 脚本
+    void initEventHooks();
+    // 所有插件页面的分组统一为「插件」，首次用到时创建，空了自动移除
+    QString ensurePluginGroup();
+    // 若「插件」组已无任何页面，把分组也摘掉
+    void cleanupPluginGroupIfEmpty();
+
+    // widget 插件：把 nav-page 插件的 QML 控件注册成导航页。
+    // 分组固定为「插件」，由本函数按需创建/移除，不混进社交动态。
+    void addWidgetPluginPages();
     // 删除好友：两页 UI + 内存统一移除
     void removeFriendUi(int uid);
 
@@ -60,11 +74,29 @@ private:
     ContactDialog* _contactDialog{nullptr};
     EditorPage * _editorPage{nullptr};
     PluginPage * _pluginPage{nullptr};
+    ShortcutPluginMgr* _shortcutMgr{nullptr};
     // 页面插件对应的导航项，用于插件启停时动态增删
     QWidget* _editorHolder{nullptr};
     QString _editorNodeKey;
     QWidget* _musicHolder{nullptr};
     QString _musicNodeKey;
+    QWidget* _blogHolder{nullptr};
+    QString _blogNodeKey;
+    BlogPage* _blogPage{nullptr};
+    /** 数据页插件的导航容器：pluginId → holder */
+    QMap<QString, QWidget*> _dataPageHolders;
+    /** 已构建的数据页：pluginId → 页面实例（懒加载） */
+    QMap<QString, QWidget*> _dataPages;
+    /** widget 插件的导航节点：pluginId → nodeKey */
+    QMap<QString, QString> _widgetPages;
+    /** widget 插件页面容器：pluginId → holder（导航节点只建一次，启停时复用） */
+    QMap<QString, QPointer<QWidget>> _widgetHolders;
+    /** 已创建 QML 控件的 widget 插件，避免重复创建 */
+    QSet<QString> _widgetLoaded;
+    /** widget 插件专属导航分组的 key，空表示尚未创建（没有插件时不显示该组） */
+    QString _pluginGroupKey;
+    /** 正在重建 widget 导航项，期间忽略重复请求 */
+    bool _rebuildingWidgetNav{false};
     AboutPage* _aboutPage{nullptr};
     QMap<QString, QString> _aiPageMap; // AI open_page 工具：page名 → 导航节点key
     int _contactMsg;

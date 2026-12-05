@@ -2,6 +2,7 @@
 #include "ui_newstar.h"
 #include "ElaImageCard.h"
 #include "ElaIcon.h"
+#include "uitokens.h"
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QHBoxLayout>
@@ -35,8 +36,9 @@ NewStar::NewStar(QWidget *parent)
     ShowPicWid(false);
     ui->wordCountLabel->setText("0/500");
 
+    // 占位文字取主题的次级文字色，暗色下才不会偏亮
     QPalette pal = ui->plainTextEdit->palette();
-    pal.setColor(QPalette::PlaceholderText, QColor("#9a9a9a"));
+    pal.setColor(QPalette::PlaceholderText, UITokens->textSecondary());
     ui->plainTextEdit->setPalette(pal);
 
     for (int keyId : {int(Qt::Key_Return), int(Qt::Key_Enter)}) {

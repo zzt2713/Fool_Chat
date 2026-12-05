@@ -18,7 +18,7 @@
     <number>0</number>
    </property>
    <property name="leftMargin">
-    <number>10</number>
+    <number>0</number>
    </property>
    <property name="topMargin">
     <number>0</number>
@@ -34,20 +34,42 @@
      <property name="minimumSize">
       <size>
        <width>0</width>
-       <height>60</height>
+       <height>52</height>
       </size>
      </property>
      <property name="maximumSize">
       <size>
        <width>16777215</width>
-       <height>60</height>
+       <height>52</height>
       </size>
      </property>
      <layout class="QHBoxLayout" name="horizontalLayout_2">
+      <property name="spacing">
+       <number>8</number>
+      </property>
+      <property name="leftMargin">
+       <number>16</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>16</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
       <item>
        <widget class="ElaText" name="title">
         <property name="text">
          <string>心情树洞</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="ElaText" name="subtitle">
+        <property name="text">
+         <string/>
         </property>
        </widget>
       </item>
@@ -86,10 +108,7 @@
        <number>0</number>
       </property>
       <item>
-       <widget class="MasonryFlow" name="listWidget"/>
-      </item>
-      <item>
-       <widget class="ElaFloatButton" name="floatBtn" native="true"/>
+       <widget class="SingleColumnFeed" name="listWidget"/>
       </item>
      </layout>
     </widget>
@@ -109,9 +128,9 @@
    <container>1</container>
   </customwidget>
   <customwidget>
-   <class>MasonryFlow</class>
+   <class>SingleColumnFeed</class>
    <extends>QScrollArea</extends>
-   <header>src/widgets/masonryflow.h</header>
+   <header>src/widgets/singlecolumnfeed.h</header>
    <container>1</container>
   </customwidget>
  </customwidgets>

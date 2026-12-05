@@ -4,6 +4,8 @@
 #include <QVBoxLayout>
 #include "ElaScrollArea.h"
 
+class QLabel;
+
 class ChatView:public QWidget
 {
     Q_OBJECT
@@ -17,6 +19,9 @@ public:
     void removeAllItem();
     // 枚举当前气泡条目（Ctrl+滚轮缩放字体时遍历用）
     QList<QWidget*> items() const;
+    // 视口是否停在底部（换更高内容前判断，避免打断正在翻历史的用户）
+    bool isAtBottom() const;
+    void scrollToBottom();
 signals:
     // Ctrl+滚轮：true 放大 false 缩小
     void sigFontZoom(bool zoomIn);
@@ -27,8 +32,13 @@ private slots:
     void onVScrollBarMoved(int min, int max);
 private:
     void initStyleSheet();
+    // 空态文字颜色按 token 重刷（主题切换后调用）
+    void applyThemeStyle();
+    // 没有消息条目时显示空态
+    void updateEmptyVisible();
     QVBoxLayout *m_pVl;
     ElaScrollArea *m_pScrollArea;
+    QLabel *_emptyLabel{nullptr};
     bool isAppended;
 };
 #endif // CHATVIEW_H

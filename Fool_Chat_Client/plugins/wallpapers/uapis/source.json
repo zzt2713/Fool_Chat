@@ -1,0 +1,26 @@
+{
+  "provider": "uapis",
+  "items": [
+    { "id": "uapis.acg",           "name": "动漫（自动）",   "group": "动漫",   "url": "https://uapis.cn/api/v1/random/image?category=acg" },
+    { "id": "uapis.acg.pc",        "name": "动漫·电脑",      "group": "动漫",   "url": "https://uapis.cn/api/v1/random/image?category=acg&type=pc" },
+    { "id": "uapis.acg.mb",        "name": "动漫·手机",      "group": "动漫",   "url": "https://uapis.cn/api/v1/random/image?category=acg&type=mb" },
+    { "id": "uapis.anime",         "name": "混合动漫",       "group": "动漫",   "url": "https://uapis.cn/api/v1/random/image?category=anime" },
+    { "id": "uapis.general_anime", "name": "动漫图",         "group": "动漫",   "url": "https://uapis.cn/api/v1/random/image?category=general_anime" },
+    { "id": "uapis.bq",            "name": "表情·随机",      "group": "表情包", "url": "https://uapis.cn/api/v1/random/image?category=bq" },
+    { "id": "uapis.bq.xiongmao",   "name": "熊猫头",         "group": "表情包", "url": "https://uapis.cn/api/v1/random/image?category=bq&type=xiongmao" },
+    { "id": "uapis.bq.maomao",     "name": "猫猫",           "group": "表情包", "url": "https://uapis.cn/api/v1/random/image?category=bq&type=maomao" },
+    { "id": "uapis.bq.ikun",       "name": "ikun",           "group": "表情包", "url": "https://uapis.cn/api/v1/random/image?category=bq&type=ikun" },
+    { "id": "uapis.bq.waiguoren",  "name": "外国人",         "group": "表情包", "url": "https://uapis.cn/api/v1/random/image?category=bq&type=waiguoren" },
+    { "id": "uapis.bq.eciyuan",    "name": "二次元",         "group": "表情包", "url": "https://uapis.cn/api/v1/random/image?category=bq&type=eciyuan" },
+    { "id": "uapis.furry",         "name": "福瑞·随机",      "group": "福瑞",   "url": "https://uapis.cn/api/v1/random/image?category=furry" },
+    { "id": "uapis.furry.4k",      "name": "福瑞·4k",        "group": "福瑞",   "url": "https://uapis.cn/api/v1/random/image?category=furry&type=4k" },
+    { "id": "uapis.furry.z4k",     "name": "福瑞·z4k",       "group": "福瑞",   "url": "https://uapis.cn/api/v1/random/image?category=furry&type=z4k" },
+    { "id": "uapis.furry.s4k",     "name": "福瑞·s4k",       "group": "福瑞",   "url": "https://uapis.cn/api/v1/random/image?category=furry&type=s4k" },
+    { "id": "uapis.furry.szs8k",   "name": "福瑞·szs8k",     "group": "福瑞",   "url": "https://uapis.cn/api/v1/random/image?category=furry&type=szs8k" },
+    { "id": "uapis.landscape",     "name": "风景",           "group": "壁纸",   "url": "https://uapis.cn/api/v1/random/image?category=landscape" },
+    { "id": "uapis.pc_wallpaper",  "name": "电脑壁纸",       "group": "壁纸",   "url": "https://uapis.cn/api/v1/random/image?category=pc_wallpaper" },
+    { "id": "uapis.mobile_wallpaper","name": "手机壁纸",     "group": "壁纸",   "url": "https://uapis.cn/api/v1/random/image?category=mobile_wallpaper" },
+    { "id": "uapis.ai_drawing",    "name": "AI 绘画",        "group": "壁纸",   "url": "https://uapis.cn/api/v1/random/image?category=ai_drawing" },
+    { "id": "uapis.random",        "name": "全局随机",       "group": "全部",   "url": "https://uapis.cn/api/v1/random/image" }
+  ]
+}

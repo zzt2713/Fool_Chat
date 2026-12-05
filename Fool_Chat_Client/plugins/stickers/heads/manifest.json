@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.sticker.heads",
+  "name": "头像表情包",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "示例表情包，把 images/ 里的图片替换成自己的表情即可",
+  "type": "sticker",
+  "entry": "images",
+  "minAppVersion": "1.0.0",
+  "defaultEnabled": false
+}

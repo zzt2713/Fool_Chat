@@ -1,0 +1,37 @@
+{
+  "name": "纸张气泡",
+  "light": {
+    "other": {
+      "background": "#FFFDF7",
+      "textColor": "#3A3226",
+      "radius": 6,
+      "paddingX": 13,
+      "paddingY": 9,
+      "borderWidth": 1,
+      "borderColor": "#E8E0CE",
+      "shadow": { "blur": 0, "offsetY": 2, "color": "rgba(232,224,206,1)" }
+    },
+    "self": {
+      "background": "#EAF6FF",
+      "textColor": "#123A55",
+      "radius": 6,
+      "paddingX": 13,
+      "paddingY": 9,
+      "borderWidth": 1,
+      "borderColor": "#BEDCF0",
+      "shadow": { "blur": 0, "offsetY": 2, "color": "rgba(190,220,240,1)" }
+    }
+  },
+  "dark": {
+    "other": {
+      "background": "#3A3630",
+      "textColor": "#EDE6D8",
+      "borderColor": "#4A453D"
+    },
+    "self": {
+      "background": "#24333F",
+      "textColor": "#D6E8F5",
+      "borderColor": "#33475A"
+    }
+  }
+}

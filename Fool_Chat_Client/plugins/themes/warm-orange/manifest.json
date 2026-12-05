@@ -1,0 +1,11 @@
+{
+  "id": "com.foolchat.theme.warm-orange",
+  "name": "暖阳橙",
+  "version": "1.0.0",
+  "author": "FoolChat",
+  "description": "温暖橙色系，明亮有活力",
+  "type": "theme",
+  "minAppVersion": "1.0.0",
+  "builtin": true,
+  "defaultEnabled": true
+}

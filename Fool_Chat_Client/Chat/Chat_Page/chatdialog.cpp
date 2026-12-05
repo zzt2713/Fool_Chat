@@ -1,5 +1,8 @@
 #include "chatdialog.h"
 #include "ui_chatdialog.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRandomGenerator>
 #include <QUuid>
 #include "Chat_Comp/chatuseritem.h"
@@ -10,6 +13,8 @@
 #include "msgtip.h"
 #include "ElaToolButton.h"
 #include "Logger.h"
+#include "uitokens.h"
+#include "eventhookmgr.h"
 
 ChatDialog::ChatDialog(QWidget *parent) :
     Page_Base(parent),ui(new Ui::ChatDialog),_b_loading(false),
@@ -20,9 +25,15 @@ ChatDialog::ChatDialog(QWidget *parent) :
     auto* content = new QWidget();
     ui->setupUi(content);
     this->setTitleVisible(false);
-    addCentralWidget(content);
+    // 关掉竖向内建拖拽手势：QScroller 会抢走鼠标拖动，导致聊天气泡区的 splitter 拖不动
+    addCentralWidget(content, true, false, 0);
+    makeContentTransparent();
+    // 页面与承载 UI 的容器保持默认（不画背景），壁纸从主窗口透上来。
+    // 不能用 QWidget { background: transparent } 这类宽选择器，会把卡片也一起清掉。
+    setAttribute(Qt::WA_StyledBackground, false);
+    content->setAttribute(Qt::WA_StyledBackground, false);
     ui->search_edit->setFocusPolicy(Qt::ClickFocus);
-    ui->add_btn->setIsTransparent(false);
+    ui->add_btn->setIsTransparent(true);
     ui->add_btn->setElaIcon(ElaIconType::UserPlus);
     ui->add_btn->setToolTip("添加联系人");
     // 刷新：重新拉取服务端好友/申请列表（回包信号统一重建两页）
@@ -30,7 +41,7 @@ ChatDialog::ChatDialog(QWidget *parent) :
     refresh_btn->setIsTransparent(true);
     refresh_btn->setElaIcon(ElaIconType::ArrowsRotate);
     refresh_btn->setToolTip("刷新会话列表");
-    refresh_btn->setFixedSize(36, 36);
+    refresh_btn->setFixedSize(30, 30);
     ui->horizontalLayout_2->addWidget(refresh_btn);
     connect(refresh_btn, &ElaToolButton::clicked, this, [this]() {
         emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_GET_FRIEND_LIST_REQ, QByteArray("{}"));
@@ -39,6 +50,11 @@ ChatDialog::ChatDialog(QWidget *parent) :
             this, &ChatDialog::slot_friend_list_refreshed);
     ui->search_list->SetSearchEdit(ui->search_edit);
     ui->stackedWidget->setCurrentWidget(ui->chat_page);
+
+    applyThemeStyle();
+    connect(UiTokens::instance(), &UiTokens::sigThemeChanged, this, [this]() {
+        applyThemeStyle();
+    });
 
     UserMgr::GetInstance()->RegisterAiFriend();
     addAiChat();
@@ -127,6 +143,22 @@ ChatDialog::~ChatDialog()
     delete ui;
 }
 
+// 会话栏与聊天区同为透明，壁纸统一从主窗口透上来
+void ChatDialog::applyThemeStyle()
+{
+    // 普通 QWidget 要生效 QSS 的 background/border，必须开 WA_StyledBackground
+    ui->chat_user_wid->setAttribute(Qt::WA_StyledBackground, false);
+    // 侧栏不再铺任何底：留白由条目自身间距承担，避免壁纸上一块发白的板子
+    ui->chat_user_wid->setStyleSheet(
+        QStringLiteral("QWidget#chat_user_wid { background: transparent; border: none; }"));
+    // 会话列表透明：半透底统一由 chat_user_wid 承担（qss 已给列表透明，这里不重复设样式，
+    // 否则会覆盖 qss 里针对 #chat_user_list 的 item 状态规则）
+    // 聊天区必须透明：壁纸从这里透上来
+    ui->stackedWidget->setAttribute(Qt::WA_StyledBackground, true);
+    ui->stackedWidget->setStyleSheet(
+        QStringLiteral("QStackedWidget { background: transparent; border: none; }"));
+}
+
 void ChatDialog::ShowSearch(bool bsearch)
 {
     if(bsearch){
@@ -211,9 +243,6 @@ void ChatDialog::addAiChat()
     QListWidgetItem *item = new QListWidgetItem;
     item->setSizeHint(chat_user_wid->sizeHint());
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    chat_user_wid->setStyleSheet(  "ChatUseritem {"
-                                 "   background-color: rgba(160, 160, 160, 0.1);"
-                                 "}");
     ui->chat_user_list->addItem(item);
     ui->chat_user_list->setItemWidget(item, chat_user_wid);
     _chat_items_added.insert(-1, item);
@@ -225,7 +254,7 @@ void ChatDialog::handleGlobalMousePress(QMouseEvent* event)
         return;
     }
 
-    QWidget* clickedWidget = QApplication::widgetAt(event->globalPos());
+    QWidget* clickedWidget = QApplication::widgetAt(event->globalPosition().toPoint());
 
     // 如果点击的是当前对话框内的元素，不处理
     if (this->isAncestorOf(clickedWidget)) {
@@ -778,6 +807,58 @@ void ChatDialog::AppendLocalCallMsg(int peerUid, bool fromSelf, const QString& t
     if (_cur_chat_uid == peerUid) {
         ui->chat_page->AppendChatMsg(data);
     }
+}
+
+bool ChatDialog::sendTextToFriend(int peerUid, const QString& text)
+{
+    if (peerUid <= 0 || UserMgr::GetInstance()->GetFriendById(peerUid) == nullptr) {
+        return false;
+    }
+    const int selfUid = UserMgr::GetInstance()->GetUid();
+    const QString msgId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto data = std::make_shared<TextChatData>(msgId, text, selfUid, peerUid);
+    std::vector<std::shared_ptr<TextChatData>> msgs{data};
+
+    // 1. 模型：切换会话后仍能看到
+    UserMgr::GetInstance()->AppendFriendChatMsg(peerUid, msgs);
+
+    // 2. 会话列表预览（会话条目未建时跳过，等对端回推再补）
+    auto find_iter = _chat_items_added.find(peerUid);
+    if (find_iter != _chat_items_added.end()) {
+        if (auto* itemWid =
+                qobject_cast<ChatUseritem*>(ui->chat_user_list->itemWidget(find_iter.value()))) {
+            itemWid->updateLastMsg(msgs);
+        }
+    }
+
+    // 3. 当前正打开的会话直接插气泡
+    if (_cur_chat_uid == peerUid) {
+        ui->chat_page->AppendChatMsg(data);
+    }
+
+    // 4. 事件钩子：插件调 app.sendMessage 发出的消息同样要通知
+    EventHookMgr::dispatch(QStringLiteral("onMessageSent"),
+                           QJsonObject{{QStringLiteral("to"), peerUid},
+                                       {QStringLiteral("name"),
+                                        UserMgr::GetInstance()->GetFriendById(peerUid)->DisplayName()},
+                                       {QStringLiteral("content"), text},
+                                       {QStringLiteral("msgid"), msgId},
+                                       {QStringLiteral("source"), QStringLiteral("plugin")}});
+
+    // 5. 发往服务端，对端经 gRPC/TCP 推送收到同一条
+    QJsonObject msgObj;
+    msgObj[QStringLiteral("msgid")] = msgId;
+    msgObj[QStringLiteral("content")] = text;
+    QJsonArray textArray;
+    textArray.append(msgObj);
+    QJsonObject textObj;
+    textObj[QStringLiteral("text_array")] = textArray;
+    textObj[QStringLiteral("fromuid")] = selfUid;
+    textObj[QStringLiteral("touid")] = peerUid;
+    emit TcpMgr::GetInstance()->sig_send_data(
+        ReqId::ID_TEXT_CHAT_MSG_REQ,
+        QJsonDocument(textObj).toJson(QJsonDocument::Compact));
+    return true;
 }
 
 void ChatDialog::showFriendProfile(int uid)
